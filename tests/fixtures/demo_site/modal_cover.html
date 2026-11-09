@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>弹窗遮挡演示</title>
+</head>
+<body>
+  <button id="bg" onclick="window.__bg=1">背景按钮</button>
+  <div class="modal-outer-container"
+       style="position:fixed;inset:0;background:rgba(0,0,0,.4);
+              display:flex;align-items:center;justify-content:center;z-index:999">
+    <div style="background:#fff;padding:20px">
+      <h2>弹窗</h2>
+      <button onclick="window.__modal=1">弹窗按钮</button>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,1467 @@
+"""基于 Playwright 的浏览器驱动实现。"""
+
+import asyncio
+import base64
+import hashlib
+import json
+import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from playwright.async_api import (
+    Browser,
+    BrowserContext,
+    Error as PlaywrightError,
+    Page,
+    Playwright,
+    TimeoutError as PlaywrightTimeoutError,
+    async_playwright,
+)
+
+from artemis_web.config.constants import (
+    DEFAULT_BROWSER_ENGINE,
+    DEFAULT_BROWSER_HEADLESS,
+    DEFAULT_ACTION_TIMEOUT_MS,
+    DEFAULT_BROWSER_TIMEOUT_MS,
+    DEFAULT_FILTER_TIMEOUT_MS,
+    DEFAULT_SETTLE_INTERVAL_MS,
+    DEFAULT_SETTLE_TIMEOUT_MS,
+    DEFAULT_VIEWPORT_HEIGHT,
+    DEFAULT_VIEWPORT_WIDTH,
+)
+from artemis_web.config.settings import settings
+from artemis_web.constants import ErrorType
+from artemis_web.drivers.base import BaseWebDriver
+from artemis_web.drivers.types import (
+    ActionError,
+    AlertDescriptor,
+    BBox,
+    ElementDescriptor,
+    PageSnapshot,
+)
+from artemis_web.perception.alerts import AlertExtractor
+from artemis_web.perception.extractor import (
+    DomExtractor,
+    assign_refs,
+    is_interactive_element,
+)
+from artemis_web.perception.filter import ElementFilter, FilterConfigError
+from artemis_web.perception.locators import LocatorResolver, ResolvedLocator
+from artemis_web.perception.stability import wait_for_dom_stable
+from artemis_web.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+_SCROLL_STEP = 600
+
+
+class PlaywrightDriver(BaseWebDriver):
+    """Playwright 异步驱动。"""
+
+    def __init__(
+        self,
+        *,
+        engine: str = DEFAULT_BROWSER_ENGINE,
+        headless: bool = DEFAULT_BROWSER_HEADLESS,
+        timeout_ms: int = DEFAULT_BROWSER_TIMEOUT_MS,
+        viewport_width: int = DEFAULT_VIEWPORT_WIDTH,
+        viewport_height: int = DEFAULT_VIEWPORT_HEIGHT,
+        trace_dir: Path | None = None,
+        video_dir: Path | None = None,
+        filter_js: str | None = None,
+        filter_timeout_ms: int = DEFAULT_FILTER_TIMEOUT_MS,
+        action_timeout_ms: int = DEFAULT_ACTION_TIMEOUT_MS,
+    ) -> None:
+        self._engine = engine
+        self._headless = headless
+        self._timeout_ms = timeout_ms
+        self._action_timeout_ms = action_timeout_ms
+        self._viewport_width = viewport_width
+        self._viewport_height = viewport_height
+        self._trace_dir = trace_dir
+        self._video_dir = video_dir
+        self._filter_js_source = self._load_filter_js(filter_js)
+        self._filter_timeout_ms = filter_timeout_ms
+        self._playwright: Playwright | None = None
+        self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
+        self._page: Page | None = None
+        self._is_tracing = False
+        self._ref_counter = 0
+        self._last_resolution_strategy: str | None = None
+        self._last_snapshot_signature: str | None = None
+        self._last_refs: list[ElementDescriptor] = []
+        self._dialog_messages: list[str] = []
+        self._alert_extractor = AlertExtractor()
+        self._last_alerts: list[AlertDescriptor] = []
+
+    @classmethod
+    def from_page(cls, page: Page) -> "PlaywrightDriver":
+        """用已有页面构造轻量驱动，主要用于测试。"""
+        driver = cls()
+        driver._page = page
+        driver._context = page.context
+        driver._browser = page.context.browser
+        return driver
+
+    @staticmethod
+    def _load_filter_js(source: str | None) -> str | None:
+        """加载过滤器 JS，支持文件路径与内联源码。"""
+        if not source:
+            return None
+        candidate = Path(source).expanduser()
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")
+        if source.strip().endswith(".js"):
+            raise FilterConfigError(f"过滤器 JS 文件不存在：{source}")
+        return source
+
+    @property
+    def page(self) -> Page:
+        """返回当前活动页面。"""
+        if self._page is None:
+            raise RuntimeError("浏览器尚未启动，请先调用 launch()")
+        return self._page
+
+    @property
+    def context(self) -> BrowserContext:
+        """返回当前浏览器上下文。"""
+        if self._context is None:
+            raise RuntimeError("浏览器尚未启动，请先调用 launch()")
+        return self._context
+
+    @property
+    def current_url(self) -> str:
+        """返回当前页面 URL。"""
+        return self.page.url
+
+    @property
+    def is_headless(self) -> bool:
+        """当前浏览器是否无头运行。"""
+        return self._headless
+
+    @property
+    def last_resolution_strategy(self) -> str | None:
+        """最近一次元素解析命中的定位策略。"""
+        return self._last_resolution_strategy
+
+    @property
+    def dialog_messages(self) -> list[str]:
+        """已自动处理的弹窗消息。"""
+        return list(self._dialog_messages)
+
+    @property
+    def last_alerts(self) -> list[AlertDescriptor]:
+        """最近一次提取/反馈等待得到的页面提示。"""
+        return list(self._last_alerts)
+
+    def clear_last_alerts(self) -> None:
+        """清空最近提示，避免跨动作复用。"""
+        self._last_alerts = []
+
+    async def get_alerts(self) -> list[AlertDescriptor]:
+        """提取当前页面可见提示。"""
+        alerts = await self._alert_extractor.extract(self.page)
+        self._last_alerts = alerts
+        return alerts
+
+    async def wait_for_feedback(
+        self,
+        *,
+        before_url: str,
+        timeout_ms: int,
+    ) -> list[AlertDescriptor]:
+        """等待导航或可见提示出现。
+
+        :param before_url: 动作前的 URL。
+        :param timeout_ms: 最长等待毫秒数。
+        :return: 出现提示时返回提示列表；导航或超时返回空列表。
+        """
+        deadline = time.monotonic() + timeout_ms / 1000
+        while True:
+            alerts = await self.get_alerts()
+            if alerts:
+                return alerts
+            if self.page.url != before_url:
+                self._last_alerts = []
+                return []
+            if time.monotonic() >= deadline:
+                return []
+            await asyncio.sleep(0.15)
+
+    async def launch(self) -> None:
+        """启动浏览器并创建上下文。"""
+        self._playwright = await async_playwright().start()
+        browser_type = getattr(self._playwright, self._engine)
+        self._browser = await browser_type.launch(headless=self._headless)
+
+        context_options: dict[str, Any] = {
+            "viewport": {
+                "width": self._viewport_width,
+                "height": self._viewport_height,
+            }
+        }
+        if self._video_dir is not None:
+            self._video_dir.mkdir(parents=True, exist_ok=True)
+            context_options["record_video_dir"] = str(self._video_dir)
+
+        self._context = await self._browser.new_context(**context_options)
+        self._page = await self._context.new_page()
+        self._page.set_default_timeout(self._timeout_ms)
+        self._context.on("page", self._on_new_page)
+        self._page.on("dialog", self._on_dialog)
+
+        if self._trace_dir is not None:
+            await self.start_trace()
+
+    def _on_new_page(self, page: Page) -> None:
+        """新标签页出现时自动切换。"""
+        self._page = page
+        page.on("dialog", self._on_dialog)
+
+    def _on_dialog(self, dialog) -> None:
+        """默认接受弹窗并记录消息。"""
+        self._dialog_messages.append(dialog.message)
+        asyncio.create_task(dialog.accept())
+
+    async def close(self) -> None:
+        """停止 trace 并关闭浏览器。"""
+        if self._is_tracing:
+            await self.stop_trace()
+        if self._context is not None:
+            await self._context.close()
+            self._context = None
+        if self._browser is not None:
+            await self._browser.close()
+            self._browser = None
+        if self._playwright is not None:
+            await self._playwright.stop()
+            self._playwright = None
+        self._page = None
+
+    async def navigate(self, url: str) -> None:
+        """导航到指定 URL。"""
+        try:
+            await self.page.goto(url, wait_until="domcontentloaded")
+        except PlaywrightError as error:
+            raise ActionError(
+                error_type=ErrorType.NAVIGATION_ERROR,
+                message=f"导航失败：{url}，原因：{error}",
+            ) from error
+
+    async def snapshot(
+        self,
+        *,
+        screenshot: bool = False,
+        apply_filter: bool = True,
+    ) -> PageSnapshot:
+        """采集当前页面快照。
+
+        :param screenshot: 是否附带截图。
+        :param apply_filter: 是否应用自定义 JS 过滤器。
+        :return: 页面快照。
+        """
+        is_stable = await wait_for_dom_stable(
+            self.page,
+            timeout_ms=DEFAULT_SETTLE_TIMEOUT_MS,
+            interval_ms=DEFAULT_SETTLE_INTERVAL_MS,
+        )
+        extractor = DomExtractor(
+            max_interactive_elements=(
+                settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
+            ),
+            max_text_elements=settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS,
+        )
+        raw_elements = await extractor.extract(self.page)
+        interactive_count = sum(
+            1 for element in raw_elements
+            if is_interactive_element(element)
+        )
+        text_count = len(raw_elements) - interactive_count
+        truncated_by_cap = (
+            interactive_count
+            >= settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
+            or text_count >= settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS
+        )
+        filtered_elements = raw_elements
+        if apply_filter and self._filter_js_source:
+            filtered_elements = await ElementFilter(
+                js_source=self._filter_js_source,
+                timeout_ms=self._filter_timeout_ms,
+            ).apply(self.page, raw_elements)
+
+        raw_source_refs = {
+            element.source_ref for element in raw_elements if element.source_ref
+        }
+        kept_source_refs = {
+            element.source_ref
+            for element in filtered_elements
+            if element.source_ref
+        }
+        dropped_refs = sorted(raw_source_refs - kept_source_refs)
+
+        signature_payload = [
+            (element.css_path, element.role, element.name, element.tag)
+            for element in filtered_elements
+        ]
+        snapshot_signature = hashlib.sha256(
+            json.dumps(
+                signature_payload,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+
+        if (
+            snapshot_signature == self._last_snapshot_signature
+            and len(self._last_refs) == len(filtered_elements)
+        ):
+            elements = [
+                element.model_copy(
+                    update={"ref": self._last_refs[index].ref}
+                )
+                for index, element in enumerate(filtered_elements)
+            ]
+        else:
+            elements = assign_refs(
+                filtered_elements,
+                start=self._ref_counter + 1,
+            )
+            self._ref_counter += len(elements)
+            self._last_snapshot_signature = snapshot_signature
+            self._last_refs = elements
+
+        title = await self.page.title()
+        screenshot_base64 = ""
+        if screenshot:
+            screenshot_bytes = await self.page.screenshot()
+            screenshot_base64 = base64.b64encode(screenshot_bytes).decode("utf-8")
+
+        filter_enabled = bool(apply_filter and self._filter_js_source)
+        alerts = await self.get_alerts()
+        return PageSnapshot(
+            url=self.page.url,
+            title=title,
+            elements=elements,
+            alerts=alerts,
+            screenshot_base64=screenshot_base64,
+            width=self._viewport_width,
+            height=self._viewport_height,
+            snapshot_id=uuid.uuid4().hex,
+            extracted_count=len(raw_elements),
+            dropped_count=len(raw_elements) - len(filtered_elements),
+            extraction_mode="builtin+filter" if filter_enabled else "builtin",
+            filter_js_sha256=(
+                hashlib.sha256(
+                    self._filter_js_source.encode("utf-8")
+                ).hexdigest()
+                if self._filter_js_source
+                else ""
+            ),
+            dropped_refs=dropped_refs,
+            settle_timeout=not is_stable,
+            interactive_count=interactive_count,
+            text_count=text_count,
+            truncated_by_cap=truncated_by_cap,
+            cap_interactive=(
+                settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
+            ),
+            cap_text=settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS,
+        )
+
+    async def _resolve(
+        self,
+        element: ElementDescriptor,
+        *,
+        allow_coordinate: bool = False,
+    ) -> ResolvedLocator:
+        resolver = LocatorResolver(page=self.page)
+        resolved = await resolver.resolve(
+            element,
+            allow_coordinate=allow_coordinate,
+        )
+        self._last_resolution_strategy = resolved.strategy
+        return resolved
+
+    @staticmethod
+    def _center(bbox_x: float, bbox_y: float, width: float, height: float) -> tuple[float, float]:
+        return bbox_x + width / 2, bbox_y + height / 2
+
+    def _frame_by_index(self, frame_index: int):
+        frames = self.page.frames
+        if 0 <= frame_index < len(frames):
+            return frames[frame_index]
+        return self.page.main_frame
+
+    async def _frame_offset(self, frame_index: int) -> tuple[float, float]:
+        frame = self._frame_by_index(frame_index)
+        if frame == self.page.main_frame:
+            return (0.0, 0.0)
+        try:
+            frame_element = await frame.frame_element()
+            box = await frame_element.bounding_box()
+        except Exception:  # noqa: BLE001
+            return (0.0, 0.0)
+        if not box:
+            return (0.0, 0.0)
+        return (box["x"], box["y"])
+
+    async def _coordinate_click(
+        self,
+        *,
+        element: ElementDescriptor,
+        bbox: BBox,
+        frame_index: int,
+    ) -> None:
+        frame = self._frame_by_index(frame_index)
+        local_x, local_y = self._center(
+            bbox.x,
+            bbox.y,
+            bbox.width,
+            bbox.height,
+        )
+        if element.css_path:
+            try:
+                hit = await frame.evaluate(
+                    "({x, y, selector}) => {"
+                    " const el = document.elementFromPoint(x, y);"
+                    " return !!el && el.matches(selector);"
+                    "}",
+                    {"x": local_x, "y": local_y, "selector": element.css_path},
+                )
+            except Exception:  # noqa: BLE001
+                hit = False
+            if not hit:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=(
+                        f"坐标兜底校验失败：{element.ref} 当前位置没有命中目标元素"
+                    ),
+                )
+        offset_x, offset_y = await self._frame_offset(frame_index)
+        await self.click_xy(local_x + offset_x, local_y + offset_y)
+
+    @staticmethod
+    def _classify_error(message: str) -> ErrorType:
+        """根据 Playwright 错误文本推断更精确的错误类型。"""
+        lowered = message.lower()
+        if (
+            "intercepts pointer events" in lowered
+            or "not receiving pointer events" in lowered
+        ):
+            return ErrorType.COVERED
+        if "not visible" in lowered or "outside of the viewport" in lowered:
+            return ErrorType.NOT_VISIBLE
+        if "detached" in lowered:
+            return ErrorType.STALE_REF
+        return ErrorType.UNKNOWN
+
+    @contextmanager
+    def _action_guard(
+        self,
+        *,
+        action_name: str,
+        element: ElementDescriptor | None = None,
+    ) -> Iterator[None]:
+        """把 Playwright 异常统一转换为 ActionError。"""
+        target = f" {element.ref}" if element is not None else ""
+        try:
+            yield
+        except ActionError:
+            raise
+        except PlaywrightTimeoutError as error:
+            classified = self._classify_error(str(error))
+            raise ActionError(
+                error_type=(
+                    classified
+                    if classified != ErrorType.UNKNOWN
+                    else ErrorType.TIMEOUT
+                ),
+                message=f"{action_name}{target} 超时：{error}",
+            ) from error
+        except PlaywrightError as error:
+            classified = self._classify_error(str(error))
+            raise ActionError(
+                error_type=classified,
+                message=f"{action_name}{target} 失败：{error}",
+            ) from error
+
+    async def click(
+        self,
+        element: ElementDescriptor,
+        *,
+        force: bool = False,
+        allow_coordinate: bool | None = None,
+    ) -> None:
+        """点击元素。
+
+        坐标兜底默认只在描述符 ``allows_coordinate_fallback`` 为真（canvas）时启用。
+        """
+        coordinate_allowed = (
+            element.allows_coordinate_fallback
+            if allow_coordinate is None
+            else allow_coordinate
+        )
+        before_url = self.current_url
+        resolved = await self._resolve(
+            element,
+            allow_coordinate=coordinate_allowed,
+        )
+        await self._ensure_not_covered(element)
+        try:
+            if resolved.locator is None and resolved.bbox is not None:
+                await self._coordinate_click(
+                    element=element,
+                    bbox=resolved.bbox,
+                    frame_index=resolved.frame_index,
+                )
+            else:
+                assert resolved.locator is not None
+                await resolved.locator.scroll_into_view_if_needed(
+                    timeout=self._action_timeout_ms,
+                )
+                await resolved.locator.click(
+                    force=force,
+                    timeout=self._action_timeout_ms,
+                )
+        except PlaywrightTimeoutError as error:
+            classified = self._classify_error(str(error))
+            raise ActionError(
+                error_type=(
+                    classified
+                    if classified != ErrorType.UNKNOWN
+                    else ErrorType.TIMEOUT
+                ),
+                message=f"点击元素 {element.ref} 超时：{element.name}",
+            ) from error
+        except PlaywrightError as error:
+            raise ActionError(
+                error_type=self._classify_error(str(error)),
+                message=f"点击元素 {element.ref} 失败：{error}",
+            ) from error
+        await self.wait_for_feedback(
+            before_url=before_url,
+            timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+        )
+
+    async def fill(
+        self,
+        element: ElementDescriptor,
+        text: str,
+        *,
+        submit: bool = False,
+    ) -> None:
+        """向输入框填入文本。"""
+        before_url = self.current_url
+        resolved = await self._resolve(element, allow_coordinate=False)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=(
+                    f"输入框 {element.ref}（{element.name}）无法定位，"
+                    "填写动作不使用坐标兜底"
+                ),
+            )
+        try:
+            await resolved.locator.fill(
+                text,
+                timeout=self._action_timeout_ms,
+            )
+            if submit:
+                await resolved.locator.press(
+                    "Enter",
+                    timeout=self._action_timeout_ms,
+                )
+                await self.wait_for_feedback(
+                    before_url=before_url,
+                    timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+                )
+        except PlaywrightTimeoutError as error:
+            classified = self._classify_error(str(error))
+            raise ActionError(
+                error_type=(
+                    classified
+                    if classified != ErrorType.UNKNOWN
+                    else ErrorType.TIMEOUT
+                ),
+                message=f"填写元素 {element.ref} 超时：{element.name}",
+            ) from error
+        except PlaywrightError as error:
+            raise ActionError(
+                error_type=self._classify_error(str(error)),
+                message=f"填写元素 {element.ref} 失败：{error}",
+            ) from error
+
+    async def type_text(
+        self,
+        element: ElementDescriptor,
+        text: str,
+        *,
+        clear_first: bool = True,
+        delay_ms: int = 50,
+    ) -> None:
+        """聚焦后逐字输入，触发 keydown/keyup/input 事件。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"输入元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="逐字输入", element=element):
+            await resolved.locator.click(
+                timeout=self._action_timeout_ms,
+            )
+            if clear_first:
+                await resolved.locator.fill(
+                    "",
+                    timeout=self._action_timeout_ms,
+                )
+            if hasattr(resolved.locator, "press_sequentially"):
+                await resolved.locator.press_sequentially(
+                    text,
+                    delay=delay_ms,
+                    timeout=self._action_timeout_ms,
+                )
+            else:
+                await resolved.locator.type(
+                    text,
+                    delay=delay_ms,
+                    timeout=self._action_timeout_ms,
+                )
+
+    async def clear_input(self, element: ElementDescriptor) -> None:
+        """清空输入框或可编辑区域。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="清空", element=element):
+            await resolved.locator.fill(
+                "",
+                timeout=self._action_timeout_ms,
+            )
+
+    async def focus(self, element: ElementDescriptor) -> None:
+        """聚焦元素。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="聚焦", element=element):
+            await resolved.locator.focus(
+                timeout=self._action_timeout_ms,
+            )
+
+    async def focus_and_clear(self, element: ElementDescriptor) -> None:
+        """聚焦并清空。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="聚焦并清空", element=element):
+            await resolved.locator.focus(
+                timeout=self._action_timeout_ms,
+            )
+            await resolved.locator.fill(
+                "",
+                timeout=self._action_timeout_ms,
+            )
+
+    async def erase(self, element: ElementDescriptor, *, chars: int = 1) -> None:
+        """删除指定数量的字符。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="删除字符", element=element):
+            await resolved.locator.focus(
+                timeout=self._action_timeout_ms,
+            )
+            for _ in range(max(1, chars)):
+                await resolved.locator.press(
+                    "Backspace",
+                    timeout=self._action_timeout_ms,
+                )
+
+    async def upload(
+        self,
+        element: ElementDescriptor,
+        files: list[str],
+    ) -> None:
+        """选择文件上传。"""
+        resolved_paths = [
+            Path(file).expanduser().resolve() for file in files
+        ]
+        missing = [str(path) for path in resolved_paths if not path.is_file()]
+        if missing:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"上传文件不存在：{missing}",
+            )
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="上传文件", element=element):
+            await resolved.locator.set_input_files(
+                [str(path) for path in resolved_paths],
+                timeout=self._action_timeout_ms,
+            )
+
+    async def long_press(
+        self,
+        element: ElementDescriptor,
+        *,
+        duration_ms: int = 800,
+    ) -> None:
+        """长按元素。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="长按", element=element):
+            await resolved.locator.click(
+                delay=duration_ms,
+                timeout=self._action_timeout_ms,
+            )
+
+    async def double_click(self, element: ElementDescriptor) -> None:
+        """双击元素。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="双击", element=element):
+            await resolved.locator.dblclick(
+                timeout=self._action_timeout_ms,
+            )
+
+    async def right_click(self, element: ElementDescriptor) -> None:
+        """右键点击元素。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="右键", element=element):
+            await resolved.locator.click(
+                button="right",
+                timeout=self._action_timeout_ms,
+            )
+
+    async def drag(
+        self,
+        from_element: ElementDescriptor,
+        to_element: ElementDescriptor,
+        *,
+        duration_ms: int = 500,
+    ) -> None:
+        """把元素拖拽到另一个元素。"""
+        from_resolved = await self._resolve(from_element)
+        to_resolved = await self._resolve(to_element)
+        if from_resolved.locator is None or to_resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message="拖拽源或目标无法定位",
+            )
+        with self._action_guard(action_name="拖拽", element=from_element):
+            await from_resolved.locator.drag_to(
+                to_resolved.locator,
+                timeout=self._action_timeout_ms,
+            )
+
+    async def swipe(
+        self,
+        *,
+        element: ElementDescriptor | None = None,
+        direction: str = "up",
+        distance_percent: int = 60,
+        duration_ms: int = 500,
+    ) -> None:
+        """执行页面或容器滑动手势。"""
+        if element is not None:
+            resolved = await self._resolve(element)
+            if resolved.locator is None:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=f"元素 {element.ref} 无法定位",
+                )
+            box = await resolved.locator.bounding_box()
+            if not box:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=f"元素 {element.ref} 没有可用包围盒",
+                )
+            offset_x, offset_y = await self._frame_offset(
+                resolved.frame_index
+            )
+            center_x = box["x"] + box["width"] / 2 + offset_x
+            center_y = box["y"] + box["height"] / 2 + offset_y
+            half_width = box["width"] * distance_percent / 200
+            half_height = box["height"] * distance_percent / 200
+        else:
+            viewport = self.page.viewport_size or {
+                "width": self._viewport_width,
+                "height": self._viewport_height,
+            }
+            center_x = viewport["width"] / 2
+            center_y = viewport["height"] / 2
+            half_width = viewport["width"] * distance_percent / 200
+            half_height = viewport["height"] * distance_percent / 200
+
+        if direction == "up":
+            start = (center_x, center_y + half_height)
+            end = (center_x, center_y - half_height)
+        elif direction == "down":
+            start = (center_x, center_y - half_height)
+            end = (center_x, center_y + half_height)
+        elif direction == "left":
+            start = (center_x + half_width, center_y)
+            end = (center_x - half_width, center_y)
+        else:
+            start = (center_x - half_width, center_y)
+            end = (center_x + half_width, center_y)
+
+        steps = max(1, int(duration_ms / 30))
+        with self._action_guard(action_name="滑动", element=element):
+            await self.page.mouse.move(*start)
+            await self.page.mouse.down()
+            await self.page.mouse.move(*end, steps=steps)
+            await self.page.mouse.up()
+
+    async def history(self, direction: str) -> None:
+        """浏览器前进/后退。"""
+        with self._action_guard(action_name="浏览历史"):
+            if direction == "back":
+                await self.page.go_back()
+            else:
+                await self.page.go_forward()
+
+    async def reload(self) -> None:
+        """刷新页面。"""
+        with self._action_guard(action_name="刷新页面"):
+            await self.page.reload(wait_until="domcontentloaded")
+
+    async def list_tabs(self) -> list[dict]:
+        """列出所有标签页。"""
+        tabs: list[dict] = []
+        for index, page in enumerate(self.context.pages):
+            try:
+                title = await page.title()
+            except Exception:  # noqa: BLE001
+                title = ""
+            tabs.append(
+                {
+                    "index": index,
+                    "url": page.url,
+                    "title": title,
+                    "is_active": page is self.page,
+                }
+            )
+        return tabs
+
+    async def new_tab(self, url: str | None = None):
+        """新建标签页并切换过去。"""
+        new_page = await self.context.new_page()
+        new_page.set_default_timeout(self._timeout_ms)
+        new_page.on("dialog", self._on_dialog)
+        if url:
+            await new_page.goto(url, wait_until="domcontentloaded")
+        self._page = new_page
+        return new_page
+
+    async def switch_tab(self, index: int) -> None:
+        """切换到指定标签页。"""
+        pages = self.context.pages
+        if not 0 <= index < len(pages):
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"标签页索引越界：{index}",
+            )
+        self._page = pages[index]
+        await self._page.bring_to_front()
+
+    async def close_tab(self, index: int | None = None) -> None:
+        """关闭指定标签页。"""
+        pages = self.context.pages
+        if len(pages) <= 1:
+            raise ActionError(
+                error_type=ErrorType.UNKNOWN,
+                message="不能关闭最后一个标签页",
+            )
+        if index is None:
+            target = self.page
+        elif 0 <= index < len(pages):
+            target = pages[index]
+        else:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"标签页索引越界：{index}",
+            )
+        await target.close()
+        remaining = [
+            page for page in self.context.pages if not page.is_closed()
+        ]
+        if remaining:
+            self._page = remaining[-1]
+
+    async def wait_for(
+        self,
+        *,
+        kind: str,
+        element: ElementDescriptor | None = None,
+        value: str | None = None,
+        seconds: float = 1.0,
+        timeout_ms: int = 5000,
+    ) -> None:
+        """等待时间或页面条件。"""
+        if kind == "seconds":
+            await asyncio.sleep(max(0.0, seconds))
+            return
+        if kind == "network_idle":
+            with self._action_guard(action_name="等待网络空闲"):
+                await self.page.wait_for_load_state(
+                    "networkidle",
+                    timeout=timeout_ms,
+                )
+            return
+        if kind == "url":
+            with self._action_guard(action_name="等待 URL"):
+                await self.page.wait_for_url(
+                    f"**{value or ''}**",
+                    timeout=timeout_ms,
+                )
+            return
+        if kind in ("element_visible", "element_hidden"):
+            if element is None:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=f"等待条件 {kind} 缺少目标元素",
+                )
+            resolved = await self._resolve(element)
+            if resolved.locator is None:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=f"元素 {element.ref} 无法定位",
+                )
+            state = (
+                "visible"
+                if kind == "element_visible"
+                else "hidden"
+            )
+            with self._action_guard(
+                action_name="等待元素",
+                element=element,
+            ):
+                await resolved.locator.wait_for(
+                    state=state,
+                    timeout=timeout_ms,
+                )
+            return
+        if kind == "text":
+            with self._action_guard(action_name="等待文本"):
+                await self.page.get_by_text(
+                    value or "",
+                    exact=False,
+                ).first.wait_for(
+                    state="visible",
+                    timeout=timeout_ms,
+                )
+            return
+        raise ActionError(
+            error_type=ErrorType.UNKNOWN,
+            message=f"未知等待条件：{kind}",
+        )
+
+    async def read(
+        self,
+        *,
+        kind: str,
+        element: ElementDescriptor | None = None,
+        attribute: str | None = None,
+    ) -> str:
+        """读取页面或元素信息。"""
+        if kind == "title":
+            return await self.page.title()
+        if kind == "url":
+            return self.page.url
+        if kind == "alerts":
+            alerts = await self.get_alerts()
+            if not alerts:
+                return ""
+            return "\n".join(
+                f"[{alert.level}] {alert.text}" for alert in alerts
+            )
+        if kind == "text" and element is None:
+            with self._action_guard(action_name="读取页面正文"):
+                page_text = await self.page.evaluate(
+                    """() => {
+                      const modal = document.querySelector(
+                        '.modal-outer-container, [role="dialog"],'
+                        + ' [aria-modal="true"], dialog[open]'
+                      );
+                      return (
+                        modal ? modal.innerText : document.body.innerText
+                      ) || "";
+                    }"""
+                )
+            return str(page_text)[:4000]
+        if element is None:
+            if kind == "count":
+                return str(await self.page.locator("body *").count())
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"读取条件 {kind} 缺少目标元素",
+            )
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        locator = resolved.locator
+        with self._action_guard(action_name="读取", element=element):
+            if kind == "text":
+                return await locator.inner_text()
+            if kind == "value":
+                return await locator.input_value()
+            if kind == "attribute":
+                if not attribute:
+                    raise ActionError(
+                        error_type=ErrorType.UNKNOWN,
+                        message="读取属性缺少 attribute",
+                    )
+                return (await locator.get_attribute(attribute)) or ""
+            if kind == "count":
+                return str(await locator.count())
+        raise ActionError(
+            error_type=ErrorType.UNKNOWN,
+            message=f"未知读取类型：{kind}",
+        )
+
+    async def _ensure_not_covered(
+        self,
+        element: ElementDescriptor,
+    ) -> None:
+        """目标被弹窗遮挡时快速返回 covered，而不是等待超时。"""
+        if element.bbox is None:
+            return
+        frame = self._frame_by_index(element.frame_index)
+        point_x = element.bbox.x + element.bbox.width / 2
+        point_y = element.bbox.y + element.bbox.height / 2
+        try:
+            modal_text = await frame.evaluate(
+                """({x, y, selector}) => {
+                  const hit = document.elementFromPoint(x, y);
+                  if (!hit) return null;
+                  const modal = hit.closest(
+                    '[role="dialog"], [aria-modal="true"],'
+                    + ' .modal-outer-container, .modal,'
+                    + ' [class*="modal"], [class*="dialog"],'
+                    + ' [class*="overlay"]'
+                  );
+                  if (!modal) return null;
+                  const target = selector
+                    ? document.querySelector(selector)
+                    : null;
+                  if (target && (target === hit || target.contains(hit))) {
+                    return null;
+                  }
+                  return (
+                    modal.innerText
+                    || modal.getAttribute('aria-label')
+                    || 'dialog'
+                  ).slice(0, 80);
+                }""",
+                {
+                    "x": point_x,
+                    "y": point_y,
+                    "selector": element.css_path,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            return
+        if modal_text:
+            raise ActionError(
+                error_type=ErrorType.COVERED,
+                message=(
+                    f"目标 {element.ref} 被弹窗遮挡"
+                    f"（{modal_text}），请操作弹窗内元素"
+                ),
+            )
+
+    async def is_visible(self, element: ElementDescriptor) -> bool:
+        """检查元素是否可见。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            return False
+        with self._action_guard(
+            action_name="可见性检查",
+            element=element,
+        ):
+            return await resolved.locator.is_visible()
+
+    async def is_checked(self, element: ElementDescriptor) -> bool:
+        """检查元素是否被勾选。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="勾选检查", element=element):
+            return await resolved.locator.is_checked()
+
+    async def is_enabled(self, element: ElementDescriptor) -> bool:
+        """检查元素是否可用。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法定位",
+            )
+        with self._action_guard(action_name="可用性检查", element=element):
+            return await resolved.locator.is_enabled()
+
+    async def screenshot(
+        self,
+        *,
+        path: Path,
+        full_page: bool = False,
+    ) -> Path:
+        """截图并保存。"""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self._action_guard(action_name="截图"):
+            await self.page.screenshot(
+                path=str(path),
+                full_page=full_page,
+            )
+        return path
+
+    async def eval_js(
+        self,
+        *,
+        script: str,
+        element: ElementDescriptor | None = None,
+    ) -> str:
+        """执行 JS，默认关闭。"""
+        if not settings.ALLOW_EVAL_JS:
+            raise ActionError(
+                error_type=ErrorType.UNKNOWN,
+                message="eval_js 未启用，请设置 ALLOW_EVAL_JS=true",
+            )
+        if element is not None:
+            resolved = await self._resolve(element)
+            if resolved.locator is None:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=f"元素 {element.ref} 无法定位",
+                )
+            result = await resolved.locator.evaluate(script)
+        else:
+            result = await self.page.evaluate(script)
+        if isinstance(result, str):
+            return result
+        return json.dumps(result, ensure_ascii=False)
+
+    async def select(
+        self,
+        element: ElementDescriptor,
+        value: str | None = None,
+        *,
+        by: str = "value",
+        label: str | None = None,
+        index: int | None = None,
+    ) -> None:
+        """选择下拉选项，支持 value/label/index。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法使用坐标选择下拉项",
+            )
+        if by == "value":
+            if value is None:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message="select 缺少 value",
+                )
+            option = {"value": value}
+        elif by == "label":
+            if label is None:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message="select 缺少 label",
+                )
+            option = {"label": label}
+        else:
+            if index is None:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message="select 缺少 index",
+                )
+            option = {"index": index}
+        with self._action_guard(action_name="选择下拉项", element=element):
+            await resolved.locator.select_option(
+                **option,
+                timeout=self._action_timeout_ms,
+            )
+
+    async def check(self, element: ElementDescriptor, *, checked: bool) -> None:
+        """勾选或取消勾选。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法使用坐标勾选",
+            )
+        try:
+            await resolved.locator.set_checked(
+                checked,
+                timeout=self._action_timeout_ms,
+            )
+        except PlaywrightTimeoutError as error:
+            raise ActionError(
+                error_type=ErrorType.TIMEOUT,
+                message=f"勾选元素 {element.ref} 超时：{element.name}",
+            ) from error
+        except PlaywrightError as error:
+            raise ActionError(
+                error_type=ErrorType.UNKNOWN,
+                message=f"勾选元素 {element.ref} 失败：{error}",
+            ) from error
+
+    async def hover(self, element: ElementDescriptor) -> None:
+        """悬停元素。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法使用坐标悬停",
+            )
+        try:
+            await resolved.locator.hover(
+                timeout=self._action_timeout_ms,
+            )
+        except PlaywrightTimeoutError as error:
+            raise ActionError(
+                error_type=ErrorType.TIMEOUT,
+                message=f"悬停元素 {element.ref} 超时：{element.name}",
+            ) from error
+        except PlaywrightError as error:
+            raise ActionError(
+                error_type=ErrorType.UNKNOWN,
+                message=f"悬停元素 {element.ref} 失败：{error}",
+            ) from error
+
+    async def press_key(
+        self,
+        key: str,
+        *,
+        element: ElementDescriptor | None = None,
+    ) -> None:
+        """按下键盘按键。"""
+        if element is None:
+            before_url = self.current_url
+            try:
+                await self.page.keyboard.press(key)
+            except PlaywrightError as error:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"按键 {key} 失败：{error}",
+                ) from error
+            if key.lower() == "enter":
+                await self.wait_for_feedback(
+                    before_url=before_url,
+                    timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+                )
+            return
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法使用坐标聚焦按键",
+            )
+        before_url = self.current_url
+        try:
+            await resolved.locator.press(
+                key,
+                timeout=self._action_timeout_ms,
+            )
+        except PlaywrightError as error:
+            raise ActionError(
+                error_type=ErrorType.UNKNOWN,
+                message=f"元素 {element.ref} 按键 {key} 失败：{error}",
+            ) from error
+        if key.lower() == "enter":
+            await self.wait_for_feedback(
+                before_url=before_url,
+                timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+            )
+
+    async def scroll(
+        self,
+        direction: str = "down",
+        *,
+        element: ElementDescriptor | None = None,
+        to: str | None = None,
+        delta_x: int = 0,
+        delta_y: int = 0,
+    ) -> None:
+        """滚动页面或容器。
+
+        :param to: ``top`` / ``bottom`` / ``element``；``element`` 表示滚动到元素可见。
+        """
+        if to in ("top", "bottom"):
+            if element is not None:
+                resolved = await self._resolve(element)
+                if resolved.locator is None:
+                    raise ActionError(
+                        error_type=ErrorType.NOT_FOUND,
+                        message=f"元素 {element.ref} 无法定位",
+                    )
+                with self._action_guard(
+                    action_name="滚动容器",
+                    element=element,
+                ):
+                    await resolved.locator.evaluate(
+                        "(el, t) => el.scrollTo(0,"
+                        " t === 'top' ? 0 : el.scrollHeight)",
+                        to,
+                    )
+                return
+            with self._action_guard(action_name="滚动页面"):
+                await self.page.evaluate(
+                    "(t) => window.scrollTo(0,"
+                    " t === 'top' ? 0 : document.body.scrollHeight)",
+                    to,
+                )
+            return
+
+        if element is not None:
+            resolved = await self._resolve(element)
+            if resolved.locator is None:
+                raise ActionError(
+                    error_type=ErrorType.NOT_FOUND,
+                    message=f"元素 {element.ref} 无法使用坐标滚动",
+                )
+            if (
+                to == "element"
+                or (to is None and delta_x == 0 and delta_y == 0)
+            ):
+                with self._action_guard(
+                    action_name="滚动到元素",
+                    element=element,
+                ):
+                    await resolved.locator.scroll_into_view_if_needed()
+                return
+            scroll_x = delta_x or (
+                _SCROLL_STEP if direction == "right"
+                else -_SCROLL_STEP if direction == "left"
+                else 0
+            )
+            scroll_y = delta_y or (
+                _SCROLL_STEP if direction == "down"
+                else -_SCROLL_STEP if direction == "up"
+                else 0
+            )
+            with self._action_guard(
+                action_name="滚动容器",
+                element=element,
+            ):
+                await resolved.locator.evaluate(
+                    "(el, d) => el.scrollBy(d.x, d.y)",
+                    {"x": scroll_x, "y": scroll_y},
+                )
+            return
+
+        horizontal = delta_x or (
+            _SCROLL_STEP if direction == "right"
+            else -_SCROLL_STEP if direction == "left"
+            else 0
+        )
+        vertical = delta_y or (
+            _SCROLL_STEP if direction == "down"
+            else -_SCROLL_STEP if direction == "up"
+            else 0
+        )
+        with self._action_guard(action_name="滚动页面"):
+            await self.page.mouse.wheel(horizontal, vertical)
+
+    async def click_xy(
+        self,
+        x: float,
+        y: float,
+        *,
+        wait_feedback: bool = False,
+    ) -> None:
+        """按绝对坐标点击。"""
+        viewport = self.page.viewport_size or {
+            "width": self._viewport_width,
+            "height": self._viewport_height,
+        }
+        if not (
+            0 <= x < viewport["width"]
+            and 0 <= y < viewport["height"]
+        ):
+            raise ActionError(
+                error_type=ErrorType.UNKNOWN,
+                message=f"坐标越界：({x}, {y})",
+            )
+        before_url = self.current_url
+        await self.page.mouse.click(x, y)
+        if wait_feedback:
+            await self.wait_for_feedback(
+                before_url=before_url,
+                timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+            )
+
+    async def capture_vision_image(self) -> str:
+        """截取当前页面 JPEG 并返回 base64。"""
+        with self._action_guard(action_name="视觉截图"):
+            image_bytes = await self.page.screenshot(
+                type="jpeg",
+                quality=80,
+            )
+        return base64.b64encode(image_bytes).decode("utf-8")
+
+    async def start_trace(self) -> None:
+        """开始 Playwright 原生 trace 录制。"""
+        if self._context is None:
+            raise RuntimeError("浏览器尚未启动，无法开始 trace")
+        if self._trace_dir is not None:
+            self._trace_dir.mkdir(parents=True, exist_ok=True)
+        await self.context.tracing.start(
+            screenshots=True,
+            snapshots=True,
+            sources=True,
+        )
+        self._is_tracing = True
+
+    async def stop_trace(self) -> None:
+        """停止 trace 并保存 trace.zip。"""
+        if not self._is_tracing:
+            return
+        trace_path = None
+        if self._trace_dir is not None:
+            trace_path = self._trace_dir / "trace.zip"
+        await self.context.tracing.stop(path=str(trace_path) if trace_path else None)
+        self._is_tracing = False

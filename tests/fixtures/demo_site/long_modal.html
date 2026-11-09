@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>长页面与末尾弹窗</title>
+</head>
+<body>
+  <header><button>首页</button></header>
+  <main></main>
+  <div class="modal-outer-container"
+       style="position:fixed;inset:0;background:rgba(0,0,0,.4);
+              display:flex;align-items:center;justify-content:center;z-index:999">
+    <div style="background:#fff;padding:20px;width:320px">
+      <h2>欢迎回来</h2>
+      <input aria-label="电子邮件/用户名" type="email">
+      <input aria-label="密码" type="password">
+      <button>登录</button>
+    </div>
+  </div>
+  <script>
+    for (let index = 1; index <= 40; index += 1) {
+      const row = document.createElement("div");
+      row.innerHTML = `<a href="#">话题 ${index}</a><p>描述 ${index}</p>`;
+      document.querySelector("main").appendChild(row);
+    }
+  </script>
+</body>
+</html>

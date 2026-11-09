@@ -1,0 +1,89 @@
+# ARTEMIS Web
+
+> 参考 ARTEMIS 思路、以 Playwright 为底层引擎的 Web 自动化系统。
+
+## 功能介绍
+
+- 用自然语言下达 Web 任务，AI 自主观察页面、执行点击/输入/跳转并自检。
+- 常规动作齐全：fill/type/clear/upload、click/double_click/right_click/long_press、
+  click_sequence、hover/drag/swipe、select/check、navigate/history/reload/tabs、
+  scroll、wait、read、assert、screenshot。
+- DOM/可访问性树优先的元素感知，截图兜底；交互元素优先、弹窗子树优先，
+  交互/文本配额可配置；支持自定义 JS 过滤页面噪声。
+- 多级语义定位（test_id → role/name → label → placeholder → text → CSS），
+  多命中先用唯一 CSS 路径消歧；坐标兜底仅限 canvas。
+- 页面提示/告警提取 + 提交后反馈等待；支持 `read(alerts)`、
+  `assert alert_contains` / `no_error_alert` 等页面级断言。
+- 可选视觉模式（`off` / `always` / `on_demand`）：模型可看到当前截图，
+  支持 `click_xy` 坐标兜底；默认关闭。
+- 每一步留下 trace（截图、DOM、动作、结果、定位策略、页面提示），支持回放。
+- 报告对齐 ARTEMIS：`notes/output.md`（Status/Evidence/Explanation/
+  Verification Ledger/Test Summary/Environment/Artifacts）、增强版
+  `report.md`、卡片时间线 `report.html`、机器可读 `report.json`。
+- 成功路径可生成 pytest + 同步 Playwright 测试代码。
+- 通过 MCP Server 接入 IDE，同时提供 CLI。
+- 遇到验证码/短信/扫码时暂停，等待人工接管后原地继续。
+
+## 文档
+
+- [系统设计](doc/系统设计.md)
+- [配置与日志](doc/配置与日志.md)
+- [浏览器驱动](doc/浏览器驱动.md)
+- [页面感知与过滤](doc/页面感知与过滤.md)
+- [元素操作](doc/元素操作.md)
+- [Flash 执行引擎](doc/Flash执行引擎.md)
+- [Trace 与报告](doc/Trace与报告.md)
+- [测试代码生成](doc/测试代码生成.md)
+- [MCP 接口](doc/MCP接口.md)
+- [CLI 使用](doc/CLI使用.md)
+- [实施计划](docs/superpowers/plans/2026-11-08-artemis-web.md)
+
+## 快速开始
+
+```bash
+# 使用项目虚拟环境
+/Users/jaxon/Code/Venv/artemis_web/bin/python -m pip install -e ".[dev]"
+/Users/jaxon/Code/Venv/artemis_web/bin/artemis-web install-browser
+
+cp .env.example .env
+# 编辑 .env，填入 OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL
+
+# 命令行执行任务
+/Users/jaxon/Code/Venv/artemis_web/bin/artemis-web run "打开 https://example.com 首页并点击登录" --headed
+
+# 或启动 MCP 服务供 IDE 调用
+/Users/jaxon/Code/Venv/artemis_web/bin/artemis-web mcp
+
+# 环境自检
+/Users/jaxon/Code/Venv/artemis_web/bin/artemis-web diagnose
+
+# 运行测试（真实站点用例需先配置 .env）
+/Users/jaxon/Code/Venv/artemis_web/bin/python -m pytest tests -v
+
+# 单独运行真实站点冒烟用例
+/Users/jaxon/Code/Venv/artemis_web/bin/python -m pytest \
+  tests/integration/test_ceshiren_live.py -v -s
+```
+
+`tests/integration/test_ceshiren_live.py` 会打开 https://ceshiren.com 执行一次真实任务，
+不做结果断言；状态、trace 与报告保留在 `traces/live/` 下供人工查看。
+
+## 项目结构
+
+```
+src/artemis_web/
+├── config/        配置与路径
+├── utils/         日志
+├── drivers/       Playwright 驱动
+├── perception/    DOM 提取、过滤、定位、稳定等待
+├── tools/         动作工具
+├── llm/           OpenAI 兼容客户端与动作 Schema
+├── memory/        步骤记录与压缩
+├── agents/flash/  Flash 执行循环
+├── trace/         trace 存储、记录、回放
+├── reporting/     Markdown/HTML 报告
+├── codegen/       pytest 测试代码生成
+├── runtime/       任务注册表与人机协同
+├── mcp/           MCP Server
+└── cli/           命令行
+```

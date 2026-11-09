@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>延迟提示演示</title>
+</head>
+<body>
+  <button id="submit">提交</button>
+  <script>
+    document.querySelector("#submit").addEventListener("click", () => {
+      setTimeout(() => {
+        const alert = document.createElement("div");
+        alert.className = "alert alert-error";
+        alert.textContent = "用户名或密码错误";
+        document.body.appendChild(alert);
+      }, 300);
+    });
+  </script>
+</body>
+</html>

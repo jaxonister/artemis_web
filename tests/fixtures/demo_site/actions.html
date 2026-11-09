@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>动作演示</title>
+</head>
+<body>
+  <input id="text" aria-label="文本输入"
+         oninput="window.__inputCount=(window.__inputCount||0)+1">
+  <div id="editable" contenteditable="true" aria-label="富文本"></div>
+  <input id="file" type="file" aria-label="上传文件">
+  <select aria-label="城市">
+    <option value="bj">北京</option>
+    <option value="sh">上海</option>
+  </select>
+  <input id="agree" type="checkbox" aria-label="同意">
+  <button id="press" onclick="window.__pressed=1">普通按钮</button>
+  <button id="long"
+          onmousedown="window.__longDown=Date.now()"
+          onmouseup="window.__longUp=Date.now()"
+          onclick="window.__longClicked=1">长按按钮</button>
+  <button id="dbl" ondblclick="window.__dbl=1">双击按钮</button>
+  <button id="ctx"
+          oncontextmenu="event.preventDefault(); window.__ctx=1">右键按钮</button>
+  <div id="drag" role="button" draggable="true"
+       ondragstart="window.__dragStart=1">拖拽源</div>
+  <div id="drop" role="button"
+       ondrop="event.preventDefault(); window.__dropped=1"
+       ondragover="event.preventDefault()">放置区</div>
+  <div id="swipe" role="slider" aria-label="滑动区域"
+       style="width:300px;height:200px;background:#eee"
+       onmousedown="window.__swipeStart=1"
+       onmouseup="window.__swipeEnd=1"></div>
+  <a id="newtab" href="welcome.html" target="_blank">新标签页</a>
+  <p id="read">读取内容</p>
+  <div id="scrollbox" role="slider" aria-label="滚动区域"
+       style="height:100px;overflow:auto">
+    <div style="height:500px">滚动内容</div>
+  </div>
+  <div style="height:1200px"></div>
+</body>
+</html>

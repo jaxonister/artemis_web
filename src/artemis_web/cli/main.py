@@ -1,0 +1,341 @@
+"""ARTEMIS Web 命令行入口。"""
+
+import asyncio
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import typer
+from rich.console import Console
+
+from artemis_web.codegen.generator import TestCodeGenerator, write_test_file
+from artemis_web.config.settings import settings
+from artemis_web.constants import TaskStatus
+from artemis_web.drivers.playwright_driver import PlaywrightDriver
+from artemis_web.llm.client import LLMClient
+from artemis_web.llm.prompts import format_elements
+from artemis_web.mcp.tools.diagnose import run_diagnosis
+from artemis_web.reporting import write_reports
+from artemis_web.runtime.task_registry import TaskRegistry
+from artemis_web.trace.replay import TraceReplay
+from artemis_web.trace.store import TraceStore
+from artemis_web.utils.logger import get_logger, setup_logger
+
+app = typer.Typer(
+    help="ARTEMIS Web 自动化命令行",
+    no_args_is_help=True,
+)
+console = Console()
+logger = get_logger(__name__)
+
+_TERMINAL_STATUSES = {
+    TaskStatus.SUCCESS.value,
+    TaskStatus.FAILED.value,
+    TaskStatus.STOPPED.value,
+}
+_OUTPUT_LIMIT = 4000
+
+
+def resolve_cli_headless(headed: bool) -> bool | None:
+    """``--headed`` 为 True 时强制有头；否则交给配置决定。"""
+    return False if headed else None
+
+
+def status_to_exit_code(status: str) -> int:
+    """成功返回 0，其余返回 1。"""
+    return 0 if status == TaskStatus.SUCCESS.value else 1
+
+
+def _prepare_logging() -> None:
+    setup_logger(
+        log_dir=settings.ARTEMIS_WEB_LOG_DIR,
+        level=settings.ARTEMIS_WEB_LOG_LEVEL,
+    )
+
+
+def _store() -> TraceStore:
+    return TraceStore(settings.ARTEMIS_WEB_TRACES_DIR)
+
+
+def _create_llm() -> LLMClient:
+    return LLMClient(
+        api_key=settings.OPENAI_API_KEY,
+        base_url=settings.OPENAI_BASE_URL,
+        model=settings.OPENAI_MODEL,
+        temperature=settings.OPENAI_TEMPERATURE,
+    )
+
+
+@app.command()
+def run(
+    goal: str = typer.Argument(..., help="自然语言任务目标（包含目标 URL）"),
+    headed: bool = typer.Option(False, "--headed", help="使用有头浏览器"),
+    filter_js: str | None = typer.Option(
+        None,
+        "--filter-js",
+        help="自定义元素过滤器（文件路径或内联 JS）",
+    ),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="最大步数"),
+    takeover: bool = typer.Option(
+        False,
+        "--takeover",
+        help="允许人工接管（强制有头）",
+    ),
+) -> None:
+    """执行一个 Web 自动化任务。"""
+    _prepare_logging()
+    asyncio.run(
+        _run_task(
+            goal=goal,
+            headed=headed,
+            filter_js=filter_js,
+            max_steps=max_steps,
+            takeover=takeover,
+        )
+    )
+
+
+async def _run_task(
+    *,
+    goal: str,
+    headed: bool,
+    filter_js: str | None,
+    max_steps: int | None,
+    takeover: bool,
+) -> None:
+    registry = TaskRegistry(store=_store())
+    task_id = await registry.start(
+        goal=goal,
+        filter_js=filter_js,
+        human_takeover=takeover,
+        llm=_create_llm(),
+        headless=resolve_cli_headless(headed),
+        max_steps=max_steps,
+    )
+    console.print(f"任务已启动：{task_id}")
+
+    while True:
+        status = registry.get(task_id)
+        state = status.get("status")
+        if state == TaskStatus.WAITING_FOR_HUMAN.value:
+            console.print(
+                f"[yellow]需要人工接管：{status.get('message', '')}[/yellow]"
+            )
+            await asyncio.to_thread(input, "处理完成后按回车继续...")
+            registry.resume(task_id)
+        if state in _TERMINAL_STATUSES:
+            break
+        await asyncio.sleep(1)
+
+    console.print_json(data=status)
+    task_dir = registry.store.task_dir(task_id)
+    console.print(f"trace 目录：{task_dir}")
+    try:
+        markdown_path, html_path = write_reports(task_dir)
+        console.print(f"报告：{markdown_path} / {html_path}")
+    except Exception as error:  # noqa: BLE001
+        console.print(f"[red]生成报告失败：{error}[/red]")
+    raise typer.Exit(
+        code=status_to_exit_code(str(status.get("status", "")))
+    )
+
+
+@app.command()
+def mcp() -> None:
+    """以 stdio 启动 MCP 服务。"""
+    _prepare_logging()
+    from artemis_web.mcp.server import run as run_server
+
+    run_server()
+
+
+@app.command()
+def status(task_id: str = typer.Argument(..., help="任务 ID")) -> None:
+    """查看任务状态。"""
+    _prepare_logging()
+    status_data = _store().read_status(task_id)
+    if not status_data:
+        console.print(f"[red]任务不存在：{task_id}[/red]")
+        raise typer.Exit(code=1)
+    console.print_json(data=status_data)
+
+
+@app.command()
+def resume(task_id: str = typer.Argument(..., help="任务 ID")) -> None:
+    """恢复等待人工的任务。"""
+    _prepare_logging()
+    resumed = TaskRegistry(store=_store()).resume(task_id)
+    console.print(f"恢复结果：{resumed}")
+
+
+@app.command()
+def stop(task_id: str = typer.Argument(..., help="任务 ID")) -> None:
+    """中止任务（仅限当前进程内运行的任务）。"""
+    _prepare_logging()
+
+    async def _stop() -> bool:
+        return await TaskRegistry(store=_store()).stop(task_id)
+
+    stopped = asyncio.run(_stop())
+    if stopped:
+        console.print("任务已中止")
+    else:
+        console.print(
+            "[yellow]任务不在当前进程运行，请通过 MCP 工具 web_stop_task 中止[/yellow]"
+        )
+
+
+@app.command()
+def inspect(
+    task_id: str = typer.Argument(..., help="任务 ID"),
+    step: int | None = typer.Option(None, "--step", help="步骤序号"),
+) -> None:
+    """查看任务 trace。"""
+    _prepare_logging()
+    store = _store()
+    replay = TraceReplay(store)
+    if step is None:
+        console.print_json(
+            data={
+                "status": store.read_status(task_id),
+                "steps": replay.list_steps(task_id),
+            }
+        )
+        return
+    try:
+        console.print_json(data=replay.get_step(task_id, step))
+    except KeyError as error:
+        console.print(f"[red]{error}[/red]")
+
+
+@app.command()
+def report(
+    task_id: str = typer.Argument(..., help="任务 ID"),
+    open_browser: bool = typer.Option(
+        False,
+        "--open",
+        help="用系统浏览器打开 HTML 报告",
+    ),
+    report_format: str = typer.Option(
+        "paths",
+        "--format",
+        help="输出格式：paths / md / json",
+    ),
+) -> None:
+    """生成并查看执行报告。"""
+    _prepare_logging()
+    task_dir = _store().task_dir(task_id)
+    if not task_dir.exists():
+        console.print(f"[red]任务不存在：{task_id}[/red]")
+        raise typer.Exit(code=1)
+    markdown_path, html_path = write_reports(task_dir)
+    if report_format == "md":
+        console.print(
+            (task_dir / "report.md").read_text(encoding="utf-8")
+        )
+        return
+    if report_format == "json":
+        console.print(
+            (task_dir / "report.json").read_text(encoding="utf-8")
+        )
+        return
+    console.print(f"Markdown：{markdown_path}")
+    console.print(f"HTML：{html_path}")
+    console.print(f"JSON：{task_dir / 'report.json'}")
+    console.print(f"ARTEMIS 报告：{task_dir / 'notes' / 'output.md'}")
+    if open_browser:
+        subprocess.run(["open", str(html_path)], check=False)
+
+
+@app.command()
+def generate(
+    task_id: str = typer.Argument(..., help="任务 ID"),
+    output: str = typer.Option(..., "--output", help="测试文件输出路径"),
+    test_name: str | None = typer.Option(None, "--test-name", help="测试函数名"),
+    verify: bool = typer.Option(False, "--verify", help="用 pytest 验证生成的代码"),
+) -> None:
+    """根据任务 trace 生成 pytest 测试代码。"""
+    _prepare_logging()
+    task_dir = _store().task_dir(task_id)
+    try:
+        code = TestCodeGenerator(
+            trace_dir=task_dir,
+            test_name=test_name,
+        ).generate()
+        output_path = write_test_file(code, Path(output))
+    except FileExistsError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
+    console.print(f"已生成：{output_path}")
+
+    if verify:
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", str(output_path), "-q"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        console.print(result.stdout[-_OUTPUT_LIMIT:])
+        if result.returncode != 0:
+            console.print(result.stderr[-_OUTPUT_LIMIT:])
+            raise typer.Exit(code=result.returncode)
+
+
+@app.command()
+def extract(
+    url: str = typer.Argument(..., help="目标 URL"),
+    filter_js: str | None = typer.Option(
+        None,
+        "--filter-js",
+        help="自定义元素过滤器",
+    ),
+) -> None:
+    """提取页面元素并对比过滤前后结果。"""
+    _prepare_logging()
+
+    async def _extract() -> None:
+        driver = PlaywrightDriver(
+            engine=settings.BROWSER_ENGINE,
+            headless=True,
+            timeout_ms=settings.BROWSER_TIMEOUT_MS,
+            filter_js=filter_js or settings.ARTEMIS_WEB_ELEMENT_FILTER_JS,
+        )
+        await driver.launch()
+        try:
+            await driver.navigate(url)
+            raw_snapshot = await driver.snapshot(apply_filter=False)
+            filtered_snapshot = await driver.snapshot(apply_filter=True)
+            console.print(f"原始元素数：{len(raw_snapshot.elements)}")
+            console.print(f"过滤后元素数：{len(filtered_snapshot.elements)}")
+            console.print(format_elements(filtered_snapshot.elements))
+        finally:
+            await driver.close()
+
+    asyncio.run(_extract())
+
+
+@app.command()
+def diagnose() -> None:
+    """检查运行环境。"""
+    _prepare_logging()
+    console.print_json(data=asyncio.run(run_diagnosis()))
+
+
+@app.command("install-browser")
+def install_browser() -> None:
+    """安装 Playwright Chromium。"""
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "playwright",
+            "install",
+            settings.BROWSER_ENGINE,
+        ],
+        check=False,
+    )
+
+
+if __name__ == "__main__":
+    app()

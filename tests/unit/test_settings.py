@@ -1,0 +1,35 @@
+"""配置模块单元测试。"""
+
+from artemis_web.config.paths import PROJECT_ROOT
+from artemis_web.config.settings import Settings
+
+
+def test_settings_defaults(monkeypatch) -> None:
+    """未设置环境变量时应使用默认值。"""
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.OPENAI_MODEL == "gpt-4o-mini"
+    assert settings.BROWSER_ENGINE == "chromium"
+    assert settings.BROWSER_HEADLESS is True
+    assert settings.TASK_MAX_STEPS == 30
+    assert settings.ARTEMIS_WEB_ELEMENT_FILTER_TIMEOUT_MS == 2000
+
+
+def test_settings_env_override(monkeypatch) -> None:
+    """环境变量应覆盖默认值。"""
+    monkeypatch.setenv("OPENAI_MODEL", "deepseek-chat")
+    monkeypatch.setenv("BROWSER_HEADLESS", "false")
+    settings = Settings(_env_file=None)
+    assert settings.OPENAI_MODEL == "deepseek-chat"
+    assert settings.BROWSER_HEADLESS is False
+
+
+def test_relative_dirs_resolve_to_project_root() -> None:
+    """相对目录应统一解析到项目根目录。"""
+    settings = Settings(
+        _env_file=None,
+        ARTEMIS_WEB_TRACES_DIR="./relative_traces",
+    )
+    assert settings.ARTEMIS_WEB_TRACES_DIR == (
+        PROJECT_ROOT / "relative_traces"
+    ).resolve()

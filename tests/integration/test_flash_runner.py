@@ -1,0 +1,93 @@
+"""Flash 执行循环集成测试。"""
+
+import pytest
+
+from artemis_web.agents.flash.runner import FlashRunner
+from artemis_web.constants import TaskStatus
+from artemis_web.llm.parser import ActionParseError
+
+
+class ParseErrorThenSuccessLLM:
+    """第一次抛解析错误，第二次返回成功。"""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete_json(
+        self,
+        *,
+        system: str,
+        user: str,
+        images: list[str] | None = None,
+    ) -> dict:
+        self.calls += 1
+        if self.calls == 1:
+            raise ActionParseError("坏 JSON")
+        return {
+            "action": "finish",
+            "status": "success",
+            "summary": "重试成功",
+        }
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_completes_with_fake_llm(driver, fake_llm) -> None:
+    """应执行脚本动作并以 finish 结束。"""
+    fake_llm.responses = [
+        {"action": "navigate", "url": "data:text/html,<button>完成</button>"},
+        {"action": "finish", "status": "success", "summary": "已打开页面"},
+    ]
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=5)
+    result = await runner.run(goal="打开页面")
+    assert result.status == TaskStatus.SUCCESS
+    assert result.summary == "已打开页面"
+    assert result.steps == 2
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_stops_at_max_steps(driver, fake_llm) -> None:
+    """达到最大步数时应失败返回。"""
+    fake_llm.responses = [{"action": "wait", "seconds": 0.01}] * 10
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=3)
+    result = await runner.run(goal="空转")
+    assert result.status == TaskStatus.FAILED
+    assert result.steps == 3
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_rejects_human_handoff_in_headless(
+    driver,
+    fake_llm,
+) -> None:
+    """无头模式不能进入人工接管，应立即失败并说明原因。"""
+    fake_llm.responses = [
+        {"action": "request_human", "message": "需要验证码"},
+    ]
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=3)
+    result = await runner.run(goal="需要人工")
+    assert result.status == TaskStatus.FAILED
+    assert "无头" in result.summary
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_retries_client_parse_error(driver) -> None:
+    """LLM 客户端解析失败时应带修复提示重试。"""
+    llm = ParseErrorThenSuccessLLM()
+    runner = FlashRunner(driver=driver, llm=llm, max_steps=3)
+    result = await runner.run(goal="重试")
+    assert result.status == TaskStatus.SUCCESS
+    assert result.summary == "重试成功"
+    assert llm.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_retries_invalid_llm_output(driver, fake_llm) -> None:
+    """模型输出不合法时应重试并继续。"""
+    fake_llm.responses = [
+        {"not_an_action": True},
+        {"action": "finish", "status": "success", "summary": "重试成功"},
+    ]
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=3)
+    result = await runner.run(goal="重试")
+    assert result.status == TaskStatus.SUCCESS
+    assert result.summary == "重试成功"

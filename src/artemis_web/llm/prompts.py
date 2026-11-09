@@ -1,0 +1,164 @@
+"""Flash 执行循环的提示词。"""
+
+from artemis_web.drivers.types import AlertDescriptor, ElementDescriptor
+
+SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面元素列表，决定下一步动作。
+
+规则：
+1. 每次只输出一个 JSON 对象，不要输出解释文字或 Markdown。
+2. 只能操作元素列表中存在的 ref，不要编造 ref。
+3. 优先使用语义操作，不要输出坐标（canvas 等特殊场景除外）。
+4. 需要滚动才能看到目标时，先输出 scroll。
+5. 任务完成时输出 finish，并在 summary 中说明结果。
+6. 遇到验证码、短信验证、扫码登录且无法继续时，输出 request_human。
+7. 不要重复执行已经失败且没有新信息的动作。
+8. 读取页面信息优先用 read，不要靠猜测。
+
+可用动作：
+- 输入：fill（直接设值）、type（逐字输入，触发键盘/输入事件）、clear、focus、
+  focus_and_clear、erase、upload
+- 点击：click、double_click、right_click、long_press、
+  click_sequence（多个动作原子连续执行，用于瞬态 UI）
+- 悬停/拖拽/滑动：hover、drag、swipe、click_xy（视觉坐标兜底）
+- 表单：select（by=value/label/index）、check
+- 导航：navigate、history（back/forward）、reload、tabs（list/new/switch/close）
+- 滚动：scroll（direction、to=top/bottom/element、delta_x/delta_y）
+- 等待：wait（kind=seconds/element_visible/element_hidden/text/url/network_idle）
+- 读取：read（kind=text/value/attribute/title/url/count）
+- 断言：assert（kind=visible/hidden/text_contains/text_equals/value_equals/
+  checked/enabled/url_contains/url_equals/title_contains/count/attribute_equals）
+- 截图：screenshot
+- 结束：finish；人工接管：request_human
+
+选择建议：
+- 普通填表用 fill；需要触发输入事件（搜索联想、React/Vue 受控输入）用 type。
+- 拖拽用 drag；页面或容器手势用 swipe；普通页面滚动用 scroll。
+- 瞬态菜单用 click_sequence，把连续点击放在一个动作里。
+- 元素带 `(dialog: ...)` 时表示它在弹窗内：优先填写弹窗内的输入框，再点击弹窗内的提交按钮；不要点击被遮挡的背景按钮。
+- 页面提示出现时，先判断任务是否失败；失败时用 assert 记录，然后 finish(failed)。
+- 判断标准必须严格依据用户任务提示词，不要自行假设什么算错误。
+- 提交后不要连续重复点击同一个按钮，先看页面提示。
+- 点击登录/弹窗触发器后，先观察新出现的输入框并填写，不要重复点击触发器。
+- 如果元素列表里缺少预期的表单控件，先用 read 或说明情况，不要重复同一动作。
+- 同一个目标连续失败时，先 read 页面信息，再换策略。
+- 如果当前页面不是任务中指定的网址，先输出 navigate 到用户提示词里的 URL。
+- 当前截图附带时，可用它判断布局；优先使用 ref，只有目标不在元素列表时才返回 `click_xy` 坐标。
+- screenshot 只用于留痕，不会把图片返回给你；不要依赖 screenshot 观察页面。
+
+动作格式示例：
+{"action": "click", "ref": "e4", "reason": "点击登录按钮"}
+{"action": "fill", "ref": "e1", "text": "admin", "reason": "填写用户名"}
+{"action": "type", "ref": "e1", "text": "demo", "clear_first": true, "reason": "逐字输入搜索词"}
+{"action": "click_sequence", "steps": [{"action": "click", "ref": "e4"}, {"action": "click", "ref": "e7"}], "reason": "打开菜单并立即选择"}
+{"action": "read", "kind": "text", "ref": "e5", "reason": "读取提示信息"}
+{"action": "assert", "kind": "url_contains", "value": "/dashboard", "reason": "确认进入控制台"}
+{"action": "assert", "kind": "checked", "ref": "e3", "checked": true, "reason": "确认已勾选"}
+{"action": "finish", "status": "success", "summary": "登录成功"}
+"""
+
+
+def format_elements(elements: list[ElementDescriptor]) -> str:
+    """把元素列表格式化为给模型看的文本。
+
+    :param elements: 元素描述符列表。
+    :return: 每行一个元素的文本。
+    """
+    lines: list[str] = []
+    for element in elements:
+        parts = [f"[{element.ref}]"]
+        if element.role:
+            parts.append(element.role)
+        if element.name:
+            parts.append(f'"{element.name}"')
+        if element.placeholder:
+            parts.append(f'placeholder="{element.placeholder}"')
+        if element.type:
+            parts.append(f"type={element.type}")
+        if element.href:
+            parts.append(f"href={element.href}")
+        if element.checked:
+            parts.append("checked=true")
+        if not element.is_enabled:
+            parts.append("disabled=true")
+        if element.container:
+            parts.append(f"({element.container})")
+        lines.append("  ".join(parts))
+    return "\n".join(lines)
+
+
+def format_alerts(alerts: list[AlertDescriptor] | None) -> str:
+    """把页面提示格式化为提示词文本。
+
+    :param alerts: 页面提示列表。
+    :return: 单条或多条提示文本；无提示返回空字符串。
+    """
+    if not alerts:
+        return ""
+    icons = {
+        "error": "⚠",
+        "warning": "⚠",
+        "success": "✓",
+        "info": "ℹ",
+    }
+    if len(alerts) == 1:
+        alert = alerts[0]
+        icon = icons.get(alert.level, "ℹ")
+        return f"页面提示：{icon} {alert.text}"
+    lines = ["页面提示："]
+    for alert in alerts:
+        icon = icons.get(alert.level, "ℹ")
+        lines.append(f"{icon} {alert.text}")
+    return "\n".join(lines)
+
+
+def build_user_prompt(
+    *,
+    goal: str,
+    url: str,
+    title: str,
+    elements: list[ElementDescriptor],
+    transcript_text: str,
+    last_result: str,
+    alerts: list[AlertDescriptor] | None = None,
+    vision_attached: bool = False,
+) -> str:
+    """组装单步执行提示词。
+
+    :param goal: 用户任务目标。
+    :param url: 当前页面 URL。
+    :param title: 当前页面标题。
+    :param elements: 当前元素列表。
+    :param transcript_text: 已执行步骤摘要。
+    :param last_result: 上一步执行结果。
+    :return: 用户提示词文本。
+    """
+    elements_text = format_elements(elements) or "（当前页面没有可用元素）"
+    prefix_parts: list[str] = []
+    alerts_text = format_alerts(alerts)
+    if alerts_text:
+        prefix_parts.append(alerts_text)
+    if vision_attached:
+        prefix_parts.append(
+            "当前页面截图已附带。优先使用元素 ref；"
+            "如果目标不在元素列表，可返回 click_xy 坐标"
+            "（坐标基于当前视口）。"
+        )
+    prefix = "\n\n".join(prefix_parts)
+    if prefix:
+        prefix += "\n\n"
+    return f"""{prefix}任务目标：{goal}
+
+当前页面：
+URL: {url}
+标题: {title}
+
+可用元素：
+{elements_text}
+
+已执行步骤：
+{transcript_text or "（尚未执行任何动作）"}
+
+上一步结果：
+{last_result or "（无）"}
+
+请输出下一步动作 JSON。"""

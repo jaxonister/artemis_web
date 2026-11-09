@@ -1,0 +1,93 @@
+"""基于 pydantic-settings 的集中配置。"""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from artemis_web.config.constants import (
+    DEFAULT_BROWSER_ENGINE,
+    DEFAULT_BROWSER_HEADLESS,
+    DEFAULT_BROWSER_TIMEOUT_MS,
+    DEFAULT_FEEDBACK_TIMEOUT_MS,
+    DEFAULT_FILTER_TIMEOUT_MS,
+    DEFAULT_MAX_INTERACTIVE_ELEMENTS,
+    DEFAULT_MAX_TEXT_ELEMENTS,
+    DEFAULT_OPENAI_MODEL,
+    DEFAULT_OPENAI_TEMPERATURE,
+    DEFAULT_STAGNATION_STEPS,
+    DEFAULT_TASK_MAX_STEPS,
+    DEFAULT_TASK_TIMEOUT_SECONDS,
+    DEFAULT_VISION_MODE,
+)
+from artemis_web.config.paths import (
+    DEFAULT_LOG_DIR,
+    DEFAULT_TRACES_DIR,
+    PROJECT_ROOT,
+)
+
+
+class Settings(BaseSettings):
+    """ARTEMIS Web 运行时配置。
+
+    所有第三方密钥均从环境变量或 .env 读取，禁止硬编码。
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=True,
+    )
+
+    # LLM 配置（OpenAI 兼容协议）
+    OPENAI_API_KEY: SecretStr | None = None
+    OPENAI_BASE_URL: str | None = None
+    OPENAI_MODEL: str = DEFAULT_OPENAI_MODEL
+    OPENAI_TEMPERATURE: float = DEFAULT_OPENAI_TEMPERATURE
+
+    # 浏览器配置
+    BROWSER_ENGINE: Literal["chromium", "firefox", "webkit"] = DEFAULT_BROWSER_ENGINE
+    BROWSER_HEADLESS: bool = DEFAULT_BROWSER_HEADLESS
+    BROWSER_TIMEOUT_MS: int = DEFAULT_BROWSER_TIMEOUT_MS
+
+    # 任务配置
+    TASK_MAX_STEPS: int = DEFAULT_TASK_MAX_STEPS
+    TASK_TIMEOUT_SECONDS: int = DEFAULT_TASK_TIMEOUT_SECONDS
+    ALLOW_EVAL_JS: bool = False
+    ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS: int = DEFAULT_FEEDBACK_TIMEOUT_MS
+    ARTEMIS_WEB_STAGNATION_STEPS: int = DEFAULT_STAGNATION_STEPS
+    ARTEMIS_WEB_VISION_MODE: Literal[
+        "off",
+        "always",
+        "on_demand",
+    ] = DEFAULT_VISION_MODE
+
+    # 自定义元素过滤器
+    ARTEMIS_WEB_ELEMENT_FILTER_JS: str | None = None
+    ARTEMIS_WEB_ELEMENT_FILTER_TIMEOUT_MS: int = DEFAULT_FILTER_TIMEOUT_MS
+    ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS: int = (
+        DEFAULT_MAX_INTERACTIVE_ELEMENTS
+    )
+    ARTEMIS_WEB_MAX_TEXT_ELEMENTS: int = DEFAULT_MAX_TEXT_ELEMENTS
+
+    # 目录与日志
+    ARTEMIS_WEB_TRACES_DIR: Path = Field(default=DEFAULT_TRACES_DIR)
+    ARTEMIS_WEB_LOG_DIR: Path = Field(default=DEFAULT_LOG_DIR)
+    ARTEMIS_WEB_LOG_LEVEL: str = "INFO"
+
+    @field_validator(
+        "ARTEMIS_WEB_TRACES_DIR",
+        "ARTEMIS_WEB_LOG_DIR",
+        mode="after",
+    )
+    @classmethod
+    def _resolve_project_relative(cls, value: Path) -> Path:
+        """把相对目录统一解析到项目根目录。"""
+        if value.is_absolute():
+            return value
+        return (PROJECT_ROOT / value).resolve()
+
+
+settings = Settings()

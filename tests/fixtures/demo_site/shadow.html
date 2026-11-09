@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Shadow DOM 演示</title>
+</head>
+<body>
+  <my-button></my-button>
+  <script>
+    customElements.define("my-button", class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({ mode: "open" });
+        root.innerHTML = "<button>影子按钮</button>";
+      }
+    });
+  </script>
+</body>
+</html>

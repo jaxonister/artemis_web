@@ -1,0 +1,491 @@
+"""从 trace 生成 pytest 测试代码。"""
+
+import json
+from pathlib import Path
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from artemis_web.codegen.locators import locator_to_code
+
+_TEMPLATE_DIR = Path(__file__).parent / "templates"
+_SCROLL_DELTA = 600
+
+
+class TestCodeGenerator:
+    """把一次成功任务的 trace 转换为 pytest 测试文件。"""
+
+    __test__ = False
+
+    def __init__(self, *, trace_dir: Path, test_name: str | None = None) -> None:
+        self._trace_dir = Path(trace_dir)
+        self._test_name = test_name
+
+    def generate(self) -> str:
+        """生成测试代码。
+
+        :return: 完整的 Python 测试文件内容。
+        """
+        status = self._read_json(self._trace_dir / "status.json", default={})
+        steps = [
+            step
+            for step in self._read_json(
+                self._trace_dir / "trace.json",
+                default=[],
+            )
+            if step.get("result", {}).get("status") == "ok"
+        ]
+        test_name = self._test_name or f"test_task_{status.get('task_id', 'unknown')}"
+        test_name = self._sanitize_identifier(test_name)
+
+        body_lines: list[str] = []
+        for step in steps:
+            body_lines.extend(self._step_to_lines(step))
+
+        body = (
+            "\n".join(f"    {line}" for line in body_lines)
+            if body_lines
+            else "    pass"
+        )
+        goal = str(status.get("goal", "")).replace('"', "'").replace("\n", " ")
+        docstring = f"任务目标：{goal}" if goal else "由 ARTEMIS Web 自动生成"
+
+        environment = Environment(
+            loader=FileSystemLoader(str(_TEMPLATE_DIR)),
+            autoescape=select_autoescape([]),
+        )
+        template = environment.get_template("test_case.py.j2")
+        return template.render(
+            test_name=test_name,
+            docstring=docstring,
+            body=body,
+        )
+
+    @staticmethod
+    def _read_json(path: Path, *, default):
+        if not path.exists():
+            return default
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _sanitize_identifier(value: str) -> str:
+        sanitized = "".join(
+            character if character.isalnum() or character == "_" else "_"
+            for character in value
+        )
+        return sanitized or "test_generated"
+
+    def _step_to_lines(self, step: dict) -> list[str]:
+        action = step.get("action", {})
+        target = step.get("target") or {}
+        targets = step.get("targets") or []
+        action_name = action.get("action", "")
+
+        if step.get("strategy") == "coordinate" and target.get("bbox"):
+            bbox = target["bbox"]
+            x = bbox["x"] + bbox["width"] / 2
+            y = bbox["y"] + bbox["height"] / 2
+            return [
+                f"page.mouse.click({x:.0f}, {y:.0f})"
+                "  # 坐标兜底，建议人工替换为语义定位"
+            ]
+
+        if action_name == "navigate":
+            return [f"page.goto({action.get('url', '')!r})"]
+
+        if action_name == "click":
+            return [f"{locator_to_code(target)}.click()"]
+
+        if action_name == "fill":
+            lines = [
+                f"{locator_to_code(target)}.fill({action.get('text', '')!r})"
+            ]
+            if action.get("submit"):
+                lines.append(f"{locator_to_code(target)}.press('Enter')")
+            return lines
+
+        if action_name == "type":
+            locator = locator_to_code(target)
+            lines = [f"{locator}.click()"]
+            if action.get("clear_first", True):
+                lines.append(f"{locator}.fill('')")
+            lines.append(
+                f"{locator}.press_sequentially("
+                f"{action.get('text', '')!r}, "
+                f"delay={int(action.get('delay_ms', 50))})"
+            )
+            return lines
+
+        if action_name == "clear":
+            return [f"{locator_to_code(target)}.fill('')"]
+
+        if action_name == "focus":
+            return [f"{locator_to_code(target)}.focus()"]
+
+        if action_name == "focus_and_clear":
+            locator = locator_to_code(target)
+            return [f"{locator}.focus()", f"{locator}.fill('')"]
+
+        if action_name == "erase":
+            locator = locator_to_code(target)
+            lines = [f"{locator}.focus()"]
+            for _ in range(max(1, int(action.get("chars", 1)))):
+                lines.append("page.keyboard.press('Backspace')")
+            return lines
+
+        if action_name == "upload":
+            return [
+                f"{locator_to_code(target)}.set_input_files("
+                f"{action.get('files', [])!r})"
+            ]
+
+        if action_name == "select":
+            by = action.get("by", "value")
+            if by == "label":
+                option = f"label={action.get('label', '')!r}"
+            elif by == "index":
+                option = f"index={int(action.get('index', 0))}"
+            else:
+                option = f"value={action.get('value', '')!r}"
+            return [f"{locator_to_code(target)}.select_option({option})"]
+
+        if action_name == "check":
+            checked = bool(action.get("checked"))
+            return [f"{locator_to_code(target)}.set_checked({checked})"]
+
+        if action_name == "hover":
+            return [f"{locator_to_code(target)}.hover()"]
+
+        if action_name == "long_press":
+            return [
+                f"{locator_to_code(target)}.click("
+                f"delay={int(action.get('duration_ms', 800))})"
+            ]
+
+        if action_name == "double_click":
+            return [f"{locator_to_code(target)}.dblclick()"]
+
+        if action_name == "right_click":
+            return [f"{locator_to_code(target)}.click(button='right')"]
+
+        if action_name == "drag":
+            if len(targets) >= 2:
+                source = locator_to_code(targets[0])
+                destination = locator_to_code(targets[1])
+            else:
+                source = locator_to_code(target)
+                destination = locator_to_code(action.get("to") or {})
+            return [f"{source}.drag_to({destination})"]
+
+        if action_name == "click_xy":
+            x = float(action.get("x", 0))
+            y = float(action.get("y", 0))
+            return [
+                f"page.mouse.click({x:.0f}, {y:.0f})"
+                "  # 视觉坐标兜底，建议人工替换为语义定位"
+            ]
+
+        if action_name == "swipe":
+            return self._swipe_lines(action=action, target=target)
+
+        if action_name == "click_sequence":
+            lines: list[str] = []
+            for index, sub_step in enumerate(action.get("steps", [])):
+                sub_target = (
+                    targets[index]
+                    if index < len(targets)
+                    else {}
+                )
+                sub_name = sub_step.get("action")
+                if sub_name == "click":
+                    lines.append(
+                        f"{locator_to_code(sub_target)}.click()"
+                    )
+                elif sub_name == "fill":
+                    lines.append(
+                        f"{locator_to_code(sub_target)}.fill("
+                        f"{sub_step.get('text', '')!r})"
+                    )
+                elif sub_name == "type":
+                    lines.append(
+                        f"{locator_to_code(sub_target)}.press_sequentially("
+                        f"{sub_step.get('text', '')!r})"
+                    )
+                elif sub_name == "press_key":
+                    lines.append(
+                        f"page.keyboard.press({sub_step.get('key', '')!r})"
+                    )
+            return lines or ["# click_sequence：无子步骤"]
+
+        if action_name == "press_key":
+            key = action.get("key", "")
+            if action.get("ref"):
+                return [f"{locator_to_code(target)}.press({key!r})"]
+            return [f"page.keyboard.press({key!r})"]
+
+        if action_name == "scroll":
+            return self._scroll_lines(action=action, target=target)
+
+        if action_name == "history":
+            if action.get("direction") == "back":
+                return ["page.go_back()"]
+            return ["page.go_forward()"]
+
+        if action_name == "reload":
+            return ["page.reload()"]
+
+        if action_name == "tabs":
+            return self._tab_lines(action=action)
+
+        if action_name == "wait":
+            return self._wait_lines(action=action, target=target)
+
+        if action_name == "read":
+            return self._read_lines(action=action, target=target)
+
+        if action_name == "screenshot":
+            name = action.get("name") or "screenshot"
+            return [
+                f"page.screenshot(path={name!r} + '.png', "
+                f"full_page={bool(action.get('full_page'))})"
+            ]
+
+        if action_name == "eval_js":
+            return [
+                f"page.evaluate({action.get('script', '')!r})"
+                "  # eval_js"
+            ]
+
+        if action_name == "assert":
+            return self._assertion_lines(action=action, target=target)
+
+        if action_name == "finish":
+            summary = str(action.get("summary", "")).replace("\n", " ")
+            return [f"# 任务结束：{summary}"]
+
+        if action_name == "request_human":
+            message = str(action.get("message", "")).replace("\n", " ")
+            return [f"# 需要人工接管：{message}"]
+
+        return [f"# 未识别的动作：{action_name}"]
+
+    @staticmethod
+    def _swipe_lines(*, action: dict, target: dict) -> list[str]:
+        distance = int(action.get("distance_percent", 60))
+        bbox = target.get("bbox")
+        if bbox:
+            center_x = bbox["x"] + bbox["width"] / 2
+            center_y = bbox["y"] + bbox["height"] / 2
+            half_width = bbox["width"] * distance / 200
+            half_height = bbox["height"] * distance / 200
+            setup: list[str] = []
+        else:
+            setup = [
+                "width = page.viewport_size['width']",
+                "height = page.viewport_size['height']",
+                "center_x = width / 2",
+                "center_y = height / 2",
+            ]
+            center_x = "center_x"
+            center_y = "center_y"
+            half_width = f"width * {distance / 200}"
+            half_height = f"height * {distance / 200}"
+
+        direction = action.get("direction", "up")
+        if direction == "up":
+            start = f"({center_x}, {center_y} + {half_height})"
+            end = f"({center_x}, {center_y} - {half_height})"
+        elif direction == "down":
+            start = f"({center_x}, {center_y} - {half_height})"
+            end = f"({center_x}, {center_y} + {half_height})"
+        elif direction == "left":
+            start = f"({center_x} + {half_width}, {center_y})"
+            end = f"({center_x} - {half_width}, {center_y})"
+        else:
+            start = f"({center_x} - {half_width}, {center_y})"
+            end = f"({center_x} + {half_width}, {center_y})"
+
+        return [
+            *setup,
+            f"page.mouse.move({start})",
+            "page.mouse.down()",
+            f"page.mouse.move({end}, steps=12)",
+            "page.mouse.up()",
+        ]
+
+    @staticmethod
+    def _scroll_lines(*, action: dict, target: dict) -> list[str]:
+        to = action.get("to")
+        if to == "top":
+            return ["page.evaluate('window.scrollTo(0, 0)')"]
+        if to == "bottom":
+            return [
+                "page.evaluate("
+                "'window.scrollTo(0, document.body.scrollHeight)')"
+            ]
+        if action.get("ref"):
+            locator = locator_to_code(target)
+            delta_x = int(action.get("delta_x", 0))
+            delta_y = int(action.get("delta_y", 0))
+            direction = action.get("direction", "down")
+            if delta_x == 0 and delta_y == 0:
+                if to == "element":
+                    return [f"{locator}.scroll_into_view_if_needed()"]
+                return [f"{locator}.scroll_into_view_if_needed()"]
+            return [
+                f"{locator}.evaluate("
+                f"'(el, d) => el.scrollBy(d.x, d.y)', "
+                f"{{'x': {delta_x}, 'y': {delta_y}}})"
+            ]
+        direction = action.get("direction", "down")
+        delta_x = int(action.get("delta_x", 0)) or (
+            _SCROLL_DELTA if direction == "right"
+            else -_SCROLL_DELTA if direction == "left"
+            else 0
+        )
+        delta_y = int(action.get("delta_y", 0)) or (
+            _SCROLL_DELTA if direction == "down"
+            else -_SCROLL_DELTA if direction == "up"
+            else 0
+        )
+        return [f"page.mouse.wheel({delta_x}, {delta_y})"]
+
+    @staticmethod
+    def _tab_lines(*, action: dict) -> list[str]:
+        operation = action.get("operation", "list")
+        if operation == "new":
+            lines = ["page = context.new_page()"]
+            if action.get("url"):
+                lines.append(f"page.goto({action['url']!r})")
+            return lines
+        if operation == "switch":
+            return [
+                f"page = context.pages[{int(action.get('index', 0))}]"
+            ]
+        if operation == "close":
+            index = action.get("index")
+            if index is None:
+                return ["page.close()"]
+            return [f"context.pages[{int(index)}].close()"]
+        return ["# 标签页列表：按需遍历 context.pages"]
+
+    @staticmethod
+    def _wait_lines(*, action: dict, target: dict) -> list[str]:
+        kind = action.get("kind", "seconds")
+        if kind == "seconds":
+            milliseconds = int(float(action.get("seconds", 1.0)) * 1000)
+            return [f"page.wait_for_timeout({milliseconds})"]
+        if kind == "url":
+            return [
+                f"page.wait_for_url('**{action.get('value', '')}**')"
+            ]
+        if kind == "network_idle":
+            return ["page.wait_for_load_state('networkidle')"]
+        if kind == "text":
+            return [
+                f"expect(page.get_by_text("
+                f"{action.get('value', '')!r})).to_be_visible()"
+            ]
+        locator = locator_to_code(target)
+        if kind == "element_visible":
+            return [f"expect({locator}).to_be_visible()"]
+        return [f"expect({locator}).to_be_hidden()"]
+
+    @staticmethod
+    def _read_lines(*, action: dict, target: dict) -> list[str]:
+        kind = action.get("kind", "text")
+        if kind == "title":
+            return ["title = page.title()"]
+        if kind == "url":
+            return ["url = page.url"]
+        locator = locator_to_code(target)
+        if kind == "text":
+            return [f"text = {locator}.inner_text()"]
+        if kind == "value":
+            return [f"value = {locator}.input_value()"]
+        if kind == "attribute":
+            return [
+                f"attr_value = {locator}.get_attribute("
+                f"{action.get('attribute', '')!r})"
+            ]
+        if kind == "count":
+            return [f"count = {locator}.count()"]
+        return ["# 未识别的读取类型"]
+
+    @staticmethod
+    def _assertion_lines(*, action: dict, target: dict) -> list[str]:
+        kind = action.get("kind", "")
+        value = action.get("value", "")
+        if kind == "url_contains":
+            return [f"assert {value!r} in page.url"]
+        if kind == "url_equals":
+            return [f"expect(page).to_have_url({value!r})"]
+        if kind == "title_contains":
+            return [f"assert {value!r} in page.title()"]
+        if kind == "text_contains":
+            if action.get("ref"):
+                return [
+                    f"expect({locator_to_code(target)}).to_contain_text("
+                    f"{value!r})"
+                ]
+            return [
+                f"expect(page.locator('body')).to_contain_text({value!r})"
+            ]
+        if kind == "text_equals":
+            return [
+                f"expect({locator_to_code(target)}).to_have_text({value!r})"
+            ]
+        if kind == "value_equals":
+            return [
+                f"expect({locator_to_code(target)}).to_have_value({value!r})"
+            ]
+        if kind == "checked":
+            locator = locator_to_code(target)
+            if action.get("checked"):
+                return [f"expect({locator}).to_be_checked()"]
+            return [f"expect({locator}).not_to_be_checked()"]
+        if kind == "enabled":
+            return [f"expect({locator_to_code(target)}).to_be_enabled()"]
+        if kind == "visible":
+            return [
+                f"expect({locator_to_code(target)}).to_be_visible()"
+            ]
+        if kind == "hidden":
+            return [f"expect({locator_to_code(target)}).to_be_hidden()"]
+        if kind == "attribute_equals":
+            return [
+                f"expect({locator_to_code(target)}).to_have_attribute("
+                f"{action.get('attribute', '')!r}, {value!r})"
+            ]
+        if kind == "count":
+            expected = action.get("expected", 0)
+            try:
+                locator = locator_to_code(target)
+            except ValueError:
+                return [
+                    f"# 断言：元素总数应为 {expected}"
+                    "（运行时统计，需人工补充选择器）"
+                ]
+            return [f"assert {locator}.count() == {expected}"]
+        return [f"# 未识别的断言：{kind}"]
+
+
+def write_test_file(
+    code: str,
+    output_path: Path,
+    *,
+    overwrite: bool = False,
+) -> Path:
+    """把生成的代码写入文件。
+
+    :param code: 测试代码。
+    :param output_path: 输出路径。
+    :param overwrite: 是否允许覆盖。
+    :return: 输出路径。
+    :raises FileExistsError: 文件已存在且未允许覆盖时。
+    """
+    output_path = Path(output_path)
+    if output_path.exists() and not overwrite:
+        raise FileExistsError(f"测试文件已存在，拒绝覆盖：{output_path}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(code, encoding="utf-8")
+    return output_path

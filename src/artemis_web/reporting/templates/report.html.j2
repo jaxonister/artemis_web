@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>任务报告 - {{ report.task_id }}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --text: #1f2328;
+      --muted: #59636e;
+      --border: #d1d9e0;
+      --success: #1a7f37;
+      --failed: #cf222e;
+      --partial: #9a6700;
+      --accent: #0969da;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --surface: #161b22;
+        --text: #e6edf3;
+        --muted: #9198a1;
+        --border: #30363d;
+        --success: #3fb950;
+        --failed: #f85149;
+        --partial: #d29922;
+        --accent: #4493f8;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0 auto;
+      max-width: 1080px;
+      padding: 32px 20px 64px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      line-height: 1.6;
+    }
+    h1 { margin: 0 0 4px; font-size: 28px; }
+    .subtitle { color: var(--muted); margin-bottom: 24px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 24px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+    .kpi span { display: block; color: var(--muted); font-size: 12px; }
+    .kpi b { font-size: 20px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 20px; }
+    .panel h2 { margin: 0 0 12px; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 24px; }
+    .grid div { color: var(--muted); font-size: 13px; }
+    .grid b { display: block; color: var(--text); font-size: 14px; font-weight: 600; word-break: break-all; }
+    .status { font-weight: 700; }
+    .status-success { color: var(--success); }
+    .status-failed { color: var(--failed); }
+    .status-partial { color: var(--partial); }
+    .status-ok { color: var(--success); }
+    .status-error { color: var(--failed); }
+    .step { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+    .step.error { border-color: var(--failed); }
+    .step-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; justify-content: space-between; }
+    .step-title { font-weight: 700; }
+    .step-meta { color: var(--muted); font-size: 13px; }
+    .step-body { display: grid; grid-template-columns: 220px 1fr; gap: 16px; margin-top: 12px; }
+    .shot img { width: 100%; border-radius: 8px; border: 1px solid var(--border); }
+    .shot a { color: var(--accent); font-size: 12px; }
+    .bar-track { background: var(--bg); border-radius: 4px; height: 8px; margin-top: 8px; overflow: hidden; }
+    .bar { background: var(--accent); height: 8px; }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    pre { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow-x: auto; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .artifact a { color: var(--accent); }
+    .empty { color: var(--muted); }
+    @media (max-width: 600px) {
+      .step-body { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <h1>任务报告</h1>
+  <div class="subtitle">{{ report.task_id }} · {{ report.goal }}</div>
+
+  <div class="kpis">
+    <div class="kpi"><span>状态</span><b class="status status-{{ report.status_label|lower }}">{{ report.status_label }}</b></div>
+    <div class="kpi"><span>耗时</span><b>{{ report.duration_ms|duration }}</b></div>
+    <div class="kpi"><span>步骤数</span><b>{{ report.steps_count }}</b></div>
+    <div class="kpi"><span>token</span><b>{{ report.total_tokens }}</b></div>
+    <div class="kpi"><span>断言失败</span><b>{{ report.test_summary.failed }}</b></div>
+  </div>
+
+  <section class="panel">
+    <h2>任务信息</h2>
+    <div class="grid">
+      <div>开始<b>{{ report.started_at|datetime }}</b></div>
+      <div>结束<b>{{ report.finished_at|datetime }}</b></div>
+      <div>起始 URL<b>{{ report.start_url or '—' }}</b></div>
+      <div>模型<b>{{ report.model or '—' }}</b></div>
+      <div>浏览器<b>{{ report.browser_engine or '—' }}（{{ '无头' if report.headless else '有头' }}）</b></div>
+      <div>token（prompt / completion）<b>{{ report.prompt_tokens }} / {{ report.completion_tokens }}</b></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>结论</h2>
+    <p>{{ report.summary or '（无结论摘要）' }}</p>
+    {% if report.error %}<p class="status-failed"><b>失败原因：</b>{{ report.error }}</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>页面提示</h2>
+    {% if report.alerts %}
+    <table>
+      <thead><tr><th>步骤</th><th>级别</th><th>提示</th></tr></thead>
+      <tbody>
+      {% for alert in report.alerts %}
+        <tr>
+          <td>{{ alert.get('step', '—') }}</td>
+          <td>{{ alert.get('level', '') }}</td>
+          <td>{{ alert.get('text', '') }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="empty">未检测到页面提示。</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>执行步骤</h2>
+    {% if report.steps %}
+      {% for step in report.steps %}
+      <div class="step {{ 'error' if step.status == 'error' else '' }}">
+        <div class="step-head">
+          <div>
+            <span class="step-title">#{{ step.index }} {{ step.action_name }}</span>
+            <span class="step-meta"> · {{ step.target_summary }} · {{ step.strategy or '—' }}</span>
+          </div>
+          <div class="step-meta">
+            <span class="status status-{{ step.status }}">{{ step.status }}</span>
+            · {{ step.duration_ms|duration }}
+          </div>
+        </div>
+        <div class="step-body">
+          <div class="shot">
+            {% if step.screenshot %}
+              <a href="{{ step.screenshot }}"><img src="{{ step.screenshot }}" alt="step {{ step.index }}" loading="lazy"></a>
+              <a href="{{ step.screenshot }}">查看原图</a>
+            {% else %}
+              <span class="empty">无截图</span>
+            {% endif %}
+          </div>
+          <div>
+            {% if step.reason %}<div class="step-meta">原因：{{ step.reason }}</div>{% endif %}
+            <div class="step-meta">{{ step.before_url or '—' }} → {{ step.after_url or '—' }}</div>
+            {% if step.message %}<div>{{ step.message }}</div>{% endif %}
+            <div class="bar-track"><div class="bar" style="width: {{ step.duration_bar_percent }}%"></div></div>
+            <details>
+              <summary>动作 JSON</summary>
+              <pre>{{ step.action_json }}</pre>
+            </details>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    {% else %}
+      <p class="empty">未执行任何步骤。</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>断言汇总</h2>
+    {% if report.assertions %}
+    <table>
+      <thead><tr><th>步骤</th><th>检查项</th><th>期望</th><th>实际</th><th>状态</th></tr></thead>
+      <tbody>
+      {% for assertion in report.assertions %}
+        <tr>
+          <td>{{ assertion.step }}</td>
+          <td>{{ assertion.kind }}</td>
+          <td>{{ assertion.expected }}</td>
+          <td>{{ assertion.actual }}</td>
+          <td class="status-{{ 'ok' if assertion.status == 'passed' else 'error' }}">{{ assertion.status }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="empty">未执行断言。</p>
+    {% endif %}
+    <p class="step-meta">passed={{ report.test_summary.passed }} · failed={{ report.test_summary.failed }} · inconclusive={{ report.test_summary.inconclusive }} · unchecked={{ report.test_summary.unchecked }}</p>
+  </section>
+
+  <section class="panel">
+    <h2>环境</h2>
+    <div class="grid">
+      <div>提取模式<b>{{ report.environment.get('extraction_mode') or '—' }}</b></div>
+      <div>过滤 JS 哈希<b>{{ report.environment.get('filter_js_sha256') or '—' }}</b></div>
+      <div>提取 / 丢弃元素<b>{{ report.environment.get('extracted_count', 0) }} / {{ report.environment.get('dropped_count', 0) }}</b></div>
+      <div>settle 超时<b>{{ report.environment.get('settle_timeout') }}</b></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>产物</h2>
+    {% if report.artifacts %}
+      <ul class="artifact">
+      {% for name, path in report.artifacts.items() %}
+        <li>{{ name }}：<a href="{{ path }}">{{ path }}</a></li>
+      {% endfor %}
+      </ul>
+    {% else %}
+      <p class="empty">无产物。</p>
+    {% endif %}
+    <p class="step-meta">生成时间：{{ report.generated_at }}</p>
+  </section>
+</body>
+</html>

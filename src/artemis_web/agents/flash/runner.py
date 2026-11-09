@@ -1,0 +1,1186 @@
+"""Flash 单循环执行器。
+
+单模型完成「观察 → 决策 → 执行 → 自检」，不引入 Planner/Checker 多 Agent。
+"""
+
+import asyncio
+import json
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Protocol
+
+from pydantic import BaseModel
+
+from artemis_web.agents.flash.context import build_step_prompt
+from artemis_web.config.constants import (
+    DEFAULT_ACTION_RETRY_TIMES,
+    DEFAULT_HUMAN_HANDOFF_TIMEOUT_SECONDS,
+    DEFAULT_REPEATED_ACTION_LIMIT,
+    DEFAULT_STAGNATION_STEPS,
+    DEFAULT_TASK_MAX_STEPS,
+    DEFAULT_TASK_TIMEOUT_SECONDS,
+)
+from artemis_web.constants import ErrorType, TaskStatus
+from artemis_web.drivers.playwright_driver import PlaywrightDriver
+from artemis_web.drivers.types import ActionError, ElementDescriptor, PageSnapshot
+from artemis_web.llm.parser import ActionParseError
+from artemis_web.llm.prompts import SYSTEM_PROMPT, format_alerts
+from artemis_web.llm.schemas import (
+    Action,
+    AssertAction,
+    CheckAction,
+    ClearAction,
+    ClickAction,
+    ClickSequenceAction,
+    ClickXYAction,
+    DoubleClickAction,
+    DragAction,
+    EraseAction,
+    EvalJsAction,
+    FillAction,
+    FinishAction,
+    FocusAction,
+    FocusAndClearAction,
+    HistoryAction,
+    HoverAction,
+    LongPressAction,
+    NavigateAction,
+    PressKeyAction,
+    ReadAction,
+    ReloadAction,
+    RequestHumanAction,
+    RightClickAction,
+    ScreenshotAction,
+    ScrollAction,
+    SelectAction,
+    SwipeAction,
+    TabsAction,
+    TypeAction,
+    UploadAction,
+    WaitAction,
+    parse_action,
+)
+from artemis_web.memory.transcript import StepRecord, Transcript
+from artemis_web.perception.extractor import is_interactive_element
+from artemis_web.perception.filter import FilterValidationError
+from artemis_web.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+class JsonLLM(Protocol):
+    """执行器依赖的最小 LLM 协议。"""
+
+    async def complete_json(
+        self,
+        *,
+        system: str,
+        user: str,
+        images: list[str] | None = None,
+    ) -> dict:
+        """返回 JSON 对象。"""
+
+    @property
+    def usage(self) -> dict[str, int]:
+        """返回累计 token 用量。"""
+
+
+class HumanHandler(Protocol):
+    """人工接管处理器协议。"""
+
+    async def wait_for_human(self, *, task_id: str, message: str) -> None:
+        """等待人工处理完成。"""
+
+
+class RunResult(BaseModel):
+    """一次 Flash 执行的最终结果。"""
+
+    task_id: str
+    status: TaskStatus
+    summary: str = ""
+    steps: int = 0
+    error: str | None = None
+    trace_dir: Path | None = None
+    started_at: float = 0.0
+    finished_at: float = 0.0
+    duration_ms: int = 0
+    model: str = ""
+    browser_engine: str = ""
+    headless: bool = False
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+class HumanHandoffRequired(Exception):
+    """需要人工接管时抛出的信号。"""
+
+    def __init__(self, *, message: str, steps: int) -> None:
+        super().__init__(message)
+        self.message = message
+        self.steps = steps
+
+
+class FlashRunner:
+    """单模型闭环执行器。"""
+
+    def __init__(
+        self,
+        *,
+        driver: PlaywrightDriver,
+        llm: JsonLLM,
+        max_steps: int = DEFAULT_TASK_MAX_STEPS,
+        task_timeout_seconds: int = DEFAULT_TASK_TIMEOUT_SECONDS,
+        task_id: str | None = None,
+        trace_dir: Path | None = None,
+        human_handler: HumanHandler | None = None,
+        human_timeout_seconds: float = DEFAULT_HUMAN_HANDOFF_TIMEOUT_SECONDS,
+        stagnation_steps: int = DEFAULT_STAGNATION_STEPS,
+        vision_mode: str = "off",
+    ) -> None:
+        self.driver = driver
+        self.llm = llm
+        self.max_steps = max_steps
+        self.task_timeout_seconds = task_timeout_seconds
+        self.task_id = task_id or uuid.uuid4().hex
+        self.trace_dir = trace_dir
+        self.human_handler = human_handler
+        self.human_timeout_seconds = human_timeout_seconds
+        self.stagnation_steps = stagnation_steps
+        self.vision_mode = vision_mode
+        self.transcript = Transcript()
+        self._last_assertion: dict | None = None
+        self._last_targets: list[dict] = []
+        self._screenshot_counter = 0
+        self._started_at = 0.0
+        self._failure_counts: dict[str, int] = {}
+        self._progress_key: tuple | None = None
+        self._progress_count = 0
+        self._last_action_name: str | None = None
+        self._last_error_type: str | None = None
+
+    async def run(self, goal: str) -> RunResult:
+        """执行任务直到结束、失败或达到限制。
+
+        :param goal: 自然语言任务目标（包含目标网址）。
+        :return: 执行结果。
+        """
+        started_at = time.monotonic()
+        self._started_at = time.time()
+
+        last_result = ""
+        repeated_key: tuple | None = None
+        repeated_count = 0
+
+        for step_index in range(1, self.max_steps + 1):
+            if time.monotonic() - started_at > self.task_timeout_seconds:
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary="任务执行超时",
+                    steps=step_index - 1,
+                    error="timeout",
+                )
+
+            step_started_at = time.time()
+            try:
+                snapshot = await self.driver.snapshot(screenshot=True)
+            except FilterValidationError as error:
+                detail = (
+                    f"{error.code}: {error.detail}"
+                    if error.detail
+                    else error.code
+                )
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary=f"过滤器失败：{detail}",
+                    steps=step_index - 1,
+                    error=ErrorType.FILTER_JS_ERROR.value,
+                )
+            images = await self._build_vision_images(
+                snapshot=snapshot,
+                last_action_name=self._last_action_name,
+            )
+            snapshot.vision_used = bool(images)
+            try:
+                action = await self._ask_action(
+                    goal=goal,
+                    snapshot=snapshot,
+                    last_result=last_result,
+                    images=images,
+                )
+            except Exception as error:  # noqa: BLE001
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary=f"LLM 调用失败：{error}",
+                    steps=step_index - 1,
+                    error=ErrorType.LLM_ERROR.value,
+                )
+
+            if action is None:
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary="模型输出连续无法解析",
+                    steps=step_index - 1,
+                    error="llm_parse_error",
+                )
+
+            self._last_action_name = action.action
+            if isinstance(action, FinishAction):
+                status = (
+                    TaskStatus.SUCCESS
+                    if action.status == "success"
+                    else TaskStatus.FAILED
+                )
+                self.transcript.add_step(
+                    record=StepRecord(
+                        index=step_index,
+                        action=action.model_dump(),
+                        status="ok" if status is TaskStatus.SUCCESS else "error",
+                        message=action.summary,
+                        before_url=snapshot.url,
+                        after_url=self.driver.current_url,
+                        screenshot_base64=snapshot.screenshot_base64,
+                        perception=self._perception_metadata(snapshot),
+                        started_at=step_started_at,
+                        duration_ms=int(
+                            (time.time() - step_started_at) * 1000
+                        ),
+                        elements=[
+                            element.model_dump()
+                            for element in snapshot.elements
+                        ],
+                    )
+                )
+                return self._result(
+                    status=status,
+                    summary=action.summary,
+                    steps=step_index,
+                    error=None,
+                )
+
+            if isinstance(action, RequestHumanAction):
+                message = action.message or "需要人工接管"
+                if getattr(self.driver, "is_headless", False):
+                    self.transcript.add_step(
+                        record=StepRecord(
+                            index=step_index,
+                            action=action.model_dump(),
+                            status="error",
+                            message="当前为无头模式，无法人工接管",
+                            before_url=snapshot.url,
+                            after_url=self.driver.current_url,
+                            screenshot_base64=snapshot.screenshot_base64,
+                            perception=self._perception_metadata(snapshot),
+                        started_at=step_started_at,
+                        duration_ms=int(
+                            (time.time() - step_started_at) * 1000
+                        ),
+                            elements=[
+                                element.model_dump()
+                                for element in snapshot.elements
+                            ],
+                        )
+                    )
+                    return self._result(
+                        status=TaskStatus.FAILED,
+                        summary=(
+                            "当前为无头模式，无法人工接管；"
+                            "请使用 --takeover 重新启动"
+                        ),
+                        steps=step_index,
+                        error="human_handoff_headless",
+                    )
+                self.transcript.add_step(
+                    record=StepRecord(
+                        index=step_index,
+                        action=action.model_dump(),
+                        status="waiting",
+                        message=message,
+                        before_url=snapshot.url,
+                        after_url=self.driver.current_url,
+                        screenshot_base64=snapshot.screenshot_base64,
+                        perception=self._perception_metadata(snapshot),
+                        started_at=step_started_at,
+                        duration_ms=int(
+                            (time.time() - step_started_at) * 1000
+                        ),
+                        elements=[
+                            element.model_dump()
+                            for element in snapshot.elements
+                        ],
+                    )
+                )
+                if self.human_handler is not None:
+                    try:
+                        await self.human_handler.wait_for_human(
+                            task_id=self.task_id,
+                            message=message,
+                            timeout_seconds=self.human_timeout_seconds,
+                        )
+                    except TimeoutError:
+                        return self._result(
+                            status=TaskStatus.FAILED,
+                            summary="人工接管超时",
+                            steps=step_index,
+                            error="human_handoff_timeout",
+                        )
+                    last_result = "人工已接管并恢复"
+                    continue
+                raise HumanHandoffRequired(
+                    message=message,
+                    steps=step_index,
+                )
+
+            action_key = self._action_key(action)
+            if action_key == repeated_key and action_key[1] is not None:
+                repeated_count += 1
+            else:
+                repeated_key = action_key
+                repeated_count = 1
+            if (
+                action_key[1] is not None
+                and repeated_count >= DEFAULT_REPEATED_ACTION_LIMIT
+            ):
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary="检测到重复动作，疑似死循环",
+                    steps=step_index - 1,
+                    error="repeated_action",
+                )
+
+            self._last_assertion = None
+            self._last_targets = []
+            self.driver.clear_last_alerts()
+            before_url = snapshot.url
+            target: dict = {}
+            try:
+                ref = getattr(action, "ref", None)
+                if ref:
+                    target_element = self._element_for(
+                        snapshot=snapshot,
+                        ref=ref,
+                    )
+                    if target_element is not None:
+                        target = target_element.model_dump()
+                result_message = await self._execute(
+                    action=action,
+                    snapshot=snapshot,
+                )
+                step_status = "ok"
+                step_message = result_message or "成功"
+                self._last_error_type = None
+            except ActionError as error:
+                step_status = "error"
+                step_message = f"失败[{error.error_type.value}]：{error.message}"
+                self._last_error_type = error.error_type.value
+
+            feedback_alerts = self.driver.last_alerts
+            feedback_text = format_alerts(feedback_alerts)
+            if feedback_text:
+                step_message = f"{step_message}；{feedback_text}"
+            step_alerts = feedback_alerts or snapshot.alerts
+
+            if step_status == "error":
+                target_name = str(target.get("name", ""))
+                failure_key = (
+                    f"{getattr(action, 'action', '')}:{target_name}"
+                )
+                self._failure_counts[failure_key] = (
+                    self._failure_counts.get(failure_key, 0) + 1
+                )
+                if self._failure_counts[failure_key] >= 2:
+                    step_message += (
+                        "（同一目标已多次失败，请换策略，"
+                        "不要重复同一动作）"
+                    )
+
+            self.transcript.add_step(
+                record=StepRecord(
+                    index=step_index,
+                    action=action.model_dump(),
+                    status=step_status,
+                    message=step_message,
+                    before_url=before_url,
+                    after_url=self.driver.current_url,
+                    target=target,
+                    screenshot_base64=snapshot.screenshot_base64,
+                    strategy=(
+                        self.driver.last_resolution_strategy or ""
+                        if getattr(action, "ref", None)
+                        else ""
+                    ),
+                    perception=self._perception_metadata(snapshot),
+                    elements=[
+                        element.model_dump()
+                        for element in snapshot.elements
+                    ],
+                    assertion=self._last_assertion,
+                    targets=self._last_targets,
+                    alerts=[
+                        alert.model_dump() for alert in step_alerts
+                    ],
+                    started_at=step_started_at,
+                    duration_ms=int(
+                        (time.time() - step_started_at) * 1000
+                    ),
+                )
+            )
+            last_result = step_message
+
+            progress_key = (
+                snapshot.url,
+                snapshot.title,
+                tuple(
+                    sorted(alert.text for alert in step_alerts)
+                ),
+                self._action_key(action),
+            )
+            if progress_key == self._progress_key:
+                self._progress_count += 1
+            else:
+                self._progress_key = progress_key
+                self._progress_count = 1
+            if (
+                self.stagnation_steps > 0
+                and self._progress_count >= self.stagnation_steps
+            ):
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary=(
+                        "任务无进展：页面连续 "
+                        f"{self.stagnation_steps} 步未变化"
+                    ),
+                    steps=step_index,
+                    error="no_progress",
+                )
+
+        return self._result(
+            status=TaskStatus.FAILED,
+            summary=f"达到最大步数 {self.max_steps}",
+            steps=self.max_steps,
+            error="max_steps",
+        )
+
+    async def _build_vision_images(
+        self,
+        *,
+        snapshot: PageSnapshot,
+        last_action_name: str | None,
+    ) -> list[str]:
+        """按视觉模式决定是否附带当前页面截图。"""
+        if self.vision_mode == "off":
+            return []
+        should_attach = self.vision_mode == "always"
+        if self.vision_mode == "on_demand":
+            if self._last_error_type in {
+                "covered",
+                "not_found",
+                "stale_ref",
+            }:
+                should_attach = True
+            elif last_action_name == "screenshot":
+                should_attach = True
+            elif any(
+                element.tag == "canvas"
+                for element in snapshot.elements
+            ):
+                should_attach = True
+            elif (
+                any(
+                    element.container.startswith("dialog:")
+                    for element in snapshot.elements
+                )
+                and not any(
+                    element.name == "关闭"
+                    for element in snapshot.elements
+                )
+            ):
+                should_attach = True
+            elif (
+                sum(
+                    1
+                    for element in snapshot.elements
+                    if is_interactive_element(element)
+                )
+                < 3
+            ):
+                should_attach = True
+        if not should_attach:
+            return []
+        try:
+            return [await self.driver.capture_vision_image()]
+        except Exception as error:  # noqa: BLE001
+            logger.warning("视觉截图失败，跳过：{}", error)
+            return []
+
+    async def _ask_action(
+        self,
+        *,
+        goal: str,
+        snapshot: PageSnapshot,
+        last_result: str,
+        images: list[str] | None = None,
+    ) -> Action | None:
+        """请求并解析下一步动作，失败时带修复提示重试。"""
+        user_prompt = build_step_prompt(
+            goal=goal,
+            snapshot=snapshot,
+            transcript_text=self.transcript.compact(),
+            last_result=last_result,
+            vision_attached=bool(images),
+        )
+        for _ in range(DEFAULT_ACTION_RETRY_TIMES):
+            try:
+                raw_action = await self.llm.complete_json(
+                    system=SYSTEM_PROMPT,
+                    user=user_prompt,
+                    images=images,
+                )
+                return parse_action(raw_action)
+            except ActionParseError as error:
+                user_prompt = (
+                    f"{user_prompt}\n\n上一次输出不合法：{error}\n"
+                    "请只输出一个合法动作 JSON。"
+                )
+        return None
+
+    @staticmethod
+    def _action_key(action: Action) -> tuple:
+        data = action.model_dump()
+        return (
+            data.get("action"),
+            data.get("ref"),
+            data.get("text"),
+            data.get("value"),
+            data.get("url"),
+            data.get("key"),
+            data.get("kind"),
+            data.get("attribute"),
+        )
+
+    @staticmethod
+    def _element_for(
+        *,
+        snapshot: PageSnapshot,
+        ref: str | None,
+    ) -> ElementDescriptor | None:
+        if ref is None:
+            return None
+        for element in snapshot.elements:
+            if element.ref == ref:
+                return element
+        raise ActionError(
+            error_type=ErrorType.STALE_REF,
+            message=f"ref {ref} 不在当前快照中，请基于最新元素列表重新选择",
+        )
+
+    async def _execute(self, *, action: Action, snapshot: PageSnapshot) -> str:
+        """执行一个具体动作，返回给模型的文本结果。"""
+        if isinstance(action, NavigateAction):
+            await self.driver.navigate(action.url)
+            return ""
+        if isinstance(action, ClickAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.click(element, force=action.force)
+            return ""
+        if isinstance(action, FillAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.fill(element, action.text, submit=action.submit)
+            return ""
+        if isinstance(action, TypeAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.type_text(
+                element,
+                action.text,
+                clear_first=action.clear_first,
+                delay_ms=action.delay_ms,
+            )
+            return ""
+        if isinstance(action, ClearAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.clear_input(element)
+            return ""
+        if isinstance(action, FocusAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.focus(element)
+            return ""
+        if isinstance(action, FocusAndClearAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.focus_and_clear(element)
+            return ""
+        if isinstance(action, EraseAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.erase(element, chars=action.chars)
+            return ""
+        if isinstance(action, UploadAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.upload(element, action.files)
+            return f"已上传 {len(action.files)} 个文件"
+        if isinstance(action, SelectAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.select(
+                element,
+                action.value,
+                by=action.by,
+                label=action.label,
+                index=action.index,
+            )
+            return ""
+        if isinstance(action, CheckAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.check(element, checked=action.checked)
+            return ""
+        if isinstance(action, HoverAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.hover(element)
+            return ""
+        if isinstance(action, LongPressAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.long_press(
+                element,
+                duration_ms=action.duration_ms,
+            )
+            return ""
+        if isinstance(action, DoubleClickAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.double_click(element)
+            return ""
+        if isinstance(action, RightClickAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.right_click(element)
+            return ""
+        if isinstance(action, DragAction):
+            from_element = self._element_for(
+                snapshot=snapshot,
+                ref=action.from_ref,
+            )
+            to_element = self._element_for(
+                snapshot=snapshot,
+                ref=action.to_ref,
+            )
+            if from_element is None or to_element is None:
+                raise ActionError(
+                    error_type=ErrorType.STALE_REF,
+                    message="拖拽源或目标不在当前快照中",
+                )
+            await self.driver.drag(
+                from_element,
+                to_element,
+                duration_ms=action.duration_ms,
+            )
+            self._last_targets = [
+                from_element.model_dump(),
+                to_element.model_dump(),
+            ]
+            return ""
+        if isinstance(action, SwipeAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.swipe(
+                element=element,
+                direction=action.direction,
+                distance_percent=action.distance_percent,
+                duration_ms=action.duration_ms,
+            )
+            return ""
+        if isinstance(action, ClickSequenceAction):
+            self._last_targets = []
+            for step in action.steps:
+                element = None
+                if step.ref:
+                    element = self._element_for(
+                        snapshot=snapshot,
+                        ref=step.ref,
+                    )
+                    self._last_targets.append(element.model_dump())
+                else:
+                    self._last_targets.append({})
+                if step.action == "click":
+                    if element is None:
+                        raise ActionError(
+                            error_type=ErrorType.STALE_REF,
+                            message="连续点击缺少目标元素",
+                        )
+                    await self.driver.click(element)
+                elif step.action == "fill":
+                    if element is None:
+                        raise ActionError(
+                            error_type=ErrorType.STALE_REF,
+                            message="连续填写缺少目标元素",
+                        )
+                    await self.driver.fill(element, step.text)
+                elif step.action == "type":
+                    if element is None:
+                        raise ActionError(
+                            error_type=ErrorType.STALE_REF,
+                            message="连续输入缺少目标元素",
+                        )
+                    await self.driver.type_text(element, step.text)
+                elif step.action == "press_key":
+                    await self.driver.press_key(
+                        step.key,
+                        element=element,
+                    )
+            return f"已执行 {len(action.steps)} 个连续动作"
+        if isinstance(action, PressKeyAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.press_key(action.key, element=element)
+            return ""
+        if isinstance(action, ScrollAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.scroll(
+                action.direction,
+                element=element,
+                to=action.to,
+                delta_x=action.delta_x,
+                delta_y=action.delta_y,
+            )
+            return ""
+        if isinstance(action, HistoryAction):
+            await self.driver.history(action.direction)
+            return ""
+        if isinstance(action, ReloadAction):
+            await self.driver.reload()
+            return ""
+        if isinstance(action, TabsAction):
+            return await self._execute_tabs(action=action)
+        if isinstance(action, WaitAction):
+            if action.kind == "seconds":
+                await asyncio.sleep(max(0.0, action.seconds))
+                return ""
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            await self.driver.wait_for(
+                kind=action.kind,
+                element=element,
+                value=action.value,
+                seconds=action.seconds,
+                timeout_ms=action.timeout_ms,
+            )
+            return ""
+        if isinstance(action, ReadAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            value = await self.driver.read(
+                kind=action.kind,
+                element=element,
+                attribute=action.attribute,
+            )
+            return f"读取结果：{value}"
+        if isinstance(action, ScreenshotAction):
+            self._screenshot_counter += 1
+            base_dir = self.trace_dir or (
+                Path("traces") / self.task_id
+            )
+            name = action.name or f"manual_{self._screenshot_counter}"
+            path = base_dir / "screenshots" / f"{name}.png"
+            await self.driver.screenshot(
+                path=path,
+                full_page=action.full_page,
+            )
+            return f"截图已保存：{path}"
+        if isinstance(action, EvalJsAction):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            value = await self.driver.eval_js(
+                script=action.script,
+                element=element,
+            )
+            return f"JS 结果：{value}"
+        if isinstance(action, AssertAction):
+            await self._evaluate_assertion(action=action, snapshot=snapshot)
+            return "断言通过"
+        if isinstance(action, ClickXYAction):
+            await self.driver.click_xy(
+                action.x,
+                action.y,
+                wait_feedback=True,
+            )
+            return ""
+        raise ActionError(
+            error_type=ErrorType.UNKNOWN,
+            message=f"不支持的动作：{action.action}",
+        )
+
+    async def _execute_tabs(self, *, action: TabsAction) -> str:
+        """执行标签页操作。"""
+        if action.operation == "list":
+            tabs = await self.driver.list_tabs()
+            return "标签页：" + json.dumps(tabs, ensure_ascii=False)
+        if action.operation == "new":
+            page = await self.driver.new_tab(action.url)
+            return f"已新建标签页：{page.url}"
+        if action.operation == "switch":
+            index = action.index if action.index is not None else 0
+            await self.driver.switch_tab(index)
+            return f"已切换到标签页 {index}"
+        await self.driver.close_tab(action.index)
+        return "已关闭标签页"
+
+    def _set_assertion(
+        self,
+        *,
+        kind: str,
+        expected: Any,
+        actual: Any,
+        passed: bool,
+    ) -> None:
+        """写入断言账本。"""
+        self._last_assertion = {
+            "kind": kind,
+            "expected": str(expected)[:500],
+            "actual": str(actual)[:500],
+            "status": "passed" if passed else "failed",
+        }
+
+    async def _evaluate_assertion(
+        self,
+        *,
+        action: AssertAction,
+        snapshot: PageSnapshot,
+    ) -> None:
+        """执行只读断言并记录断言账本。"""
+        kind = action.kind
+        if kind == "url_contains":
+            expected = action.value or ""
+            actual = self.driver.current_url
+            passed = expected in actual
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"URL 不包含 {expected}：{actual}",
+                )
+            return
+        if kind == "url_equals":
+            expected = action.value or ""
+            actual = self.driver.current_url
+            passed = actual == expected
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"URL 不等于 {expected}：{actual}",
+                )
+            return
+        if kind == "title_contains":
+            expected = action.value or ""
+            actual = await self.driver.page.title()
+            passed = expected in actual
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"标题不包含 {expected}：{actual}",
+                )
+            return
+        if kind in ("visible", "hidden"):
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            if element is None:
+                raise ActionError(
+                    error_type=ErrorType.STALE_REF,
+                    message=f"断言缺少目标元素：{action.ref}",
+                )
+            actual_visible = await self.driver.is_visible(element)
+            passed = (
+                actual_visible
+                if kind == "visible"
+                else not actual_visible
+            )
+            self._set_assertion(
+                kind=kind,
+                expected=kind == "visible",
+                actual=actual_visible,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.NOT_VISIBLE,
+                    message=f"元素 {action.ref} 可见性断言失败",
+                )
+            return
+        if kind in ("text_contains", "text_equals"):
+            expected = action.value or ""
+            if action.ref:
+                element = self._element_for(
+                    snapshot=snapshot,
+                    ref=action.ref,
+                )
+                if element is None:
+                    raise ActionError(
+                        error_type=ErrorType.STALE_REF,
+                        message=f"断言缺少目标元素：{action.ref}",
+                    )
+                actual = await self.driver.read(
+                    kind="text",
+                    element=element,
+                )
+            else:
+                actual = await self.driver.page.inner_text("body")
+            passed = (
+                expected in actual
+                if kind == "text_contains"
+                else actual == expected
+            )
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"文本断言失败：期望 {expected}，实际 {actual}",
+                )
+            return
+        if kind == "value_equals":
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            if element is None:
+                raise ActionError(
+                    error_type=ErrorType.STALE_REF,
+                    message="值断言缺少目标元素",
+                )
+            expected = action.value or ""
+            actual = await self.driver.read(kind="value", element=element)
+            passed = actual == expected
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"值断言失败：期望 {expected}，实际 {actual}",
+                )
+            return
+        if kind == "checked":
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            if element is None:
+                raise ActionError(
+                    error_type=ErrorType.STALE_REF,
+                    message="勾选断言缺少目标元素",
+                )
+            expected = bool(action.checked)
+            actual = await self.driver.is_checked(element)
+            passed = actual == expected
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"勾选断言失败：期望 {expected}，实际 {actual}",
+                )
+            return
+        if kind == "enabled":
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            if element is None:
+                raise ActionError(
+                    error_type=ErrorType.STALE_REF,
+                    message="可用性断言缺少目标元素",
+                )
+            actual = await self.driver.is_enabled(element)
+            self._set_assertion(
+                kind=kind,
+                expected=True,
+                actual=actual,
+                passed=actual,
+            )
+            if not actual:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"元素 {action.ref} 不可用",
+                )
+            return
+        if kind == "attribute_equals":
+            element = self._element_for(snapshot=snapshot, ref=action.ref)
+            if element is None:
+                raise ActionError(
+                    error_type=ErrorType.STALE_REF,
+                    message="属性断言缺少目标元素",
+                )
+            if not action.attribute:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message="属性断言缺少 attribute",
+                )
+            expected = action.value or ""
+            actual = await self.driver.read(
+                kind="attribute",
+                element=element,
+                attribute=action.attribute,
+            )
+            passed = actual == expected
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"属性断言失败：期望 {expected}，实际 {actual}",
+                )
+            return
+        if kind == "count":
+            expected_count = (
+                action.expected if action.expected is not None else 0
+            )
+            actual_count = len(snapshot.elements)
+            passed = actual_count == expected_count
+            self._set_assertion(
+                kind=kind,
+                expected=expected_count,
+                actual=actual_count,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=(
+                        f"元素数量不符：期望 {expected_count}，"
+                        f"实际 {actual_count}"
+                    ),
+                )
+            return
+        if kind == "alert_contains":
+            expected = action.value or ""
+            actual = await self.driver.read(kind="alerts")
+            passed = expected in actual
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual or "无",
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"页面提示不包含 {expected}：{actual or '无'}",
+                )
+            return
+        if kind == "alert_absent":
+            actual = await self.driver.read(kind="alerts")
+            passed = not actual.strip()
+            self._set_assertion(
+                kind=kind,
+                expected="无提示",
+                actual=actual or "无",
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"页面存在提示：{actual}",
+                )
+            return
+        if kind == "no_error_alert":
+            alerts = await self.driver.get_alerts()
+            errors = [
+                alert for alert in alerts if alert.level == "error"
+            ]
+            actual = "; ".join(alert.text for alert in errors) or "无"
+            passed = not errors
+            self._set_assertion(
+                kind=kind,
+                expected="无错误提示",
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"页面存在错误提示：{actual}",
+                )
+            return
+        if kind in ("page_text_contains", "page_text_not_contains"):
+            expected = action.value or ""
+            actual = await self.driver.read(kind="text")
+            passed = (
+                expected in actual
+                if kind == "page_text_contains"
+                else expected not in actual
+            )
+            self._set_assertion(
+                kind=kind,
+                expected=expected,
+                actual=actual,
+                passed=passed,
+            )
+            if not passed:
+                raise ActionError(
+                    error_type=ErrorType.UNKNOWN,
+                    message=f"页面正文断言失败：{kind} {expected}",
+                )
+            return
+        raise ActionError(
+            error_type=ErrorType.UNKNOWN,
+            message=f"未知断言类型：{kind}",
+        )
+
+    @staticmethod
+    def _perception_metadata(snapshot: PageSnapshot) -> dict:
+        """提取可写入 trace 的感知元数据。"""
+        return {
+            "extraction_mode": snapshot.extraction_mode,
+            "filter_js_sha256": snapshot.filter_js_sha256,
+            "extracted_count": snapshot.extracted_count,
+            "dropped_count": snapshot.dropped_count,
+            "dropped_refs": snapshot.dropped_refs,
+            "settle_timeout": snapshot.settle_timeout,
+            "interactive_count": snapshot.interactive_count,
+            "text_count": snapshot.text_count,
+            "truncated_by_cap": snapshot.truncated_by_cap,
+            "cap_interactive": snapshot.cap_interactive,
+            "cap_text": snapshot.cap_text,
+            "vision_used": snapshot.vision_used,
+        }
+
+    def _result(
+        self,
+        *,
+        status: TaskStatus,
+        summary: str,
+        steps: int,
+        error: str | None,
+    ) -> RunResult:
+        finished_at = time.time()
+        usage = getattr(self.llm, "usage", {}) or {}
+        duration_ms = (
+            int((finished_at - self._started_at) * 1000)
+            if self._started_at
+            else 0
+        )
+        return RunResult(
+            task_id=self.task_id,
+            status=status,
+            summary=summary,
+            steps=steps,
+            error=error,
+            trace_dir=self.trace_dir,
+            started_at=self._started_at,
+            finished_at=finished_at,
+            duration_ms=duration_ms,
+            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            completion_tokens=int(usage.get("completion_tokens", 0)),
+            total_tokens=int(usage.get("total_tokens", 0)),
+        )

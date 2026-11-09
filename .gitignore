@@ -1,0 +1,13 @@
+.env
+traces/
+logs/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.superpowers/
+.idea/
+.venv/
+dist/
+build/
+*.egg-info/
+.DS_Store
