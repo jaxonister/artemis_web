@@ -39,3 +39,40 @@ async def test_duplicate_alert_text_is_deduped(driver_page) -> None:
     assert len(
         [alert for alert in alerts if alert.text == "重复提示"]
     ) == 1
+
+
+@pytest.mark.asyncio
+async def test_footer_and_link_noise_is_ignored(driver_page) -> None:
+    """页脚链接类名命中 notice 时不应被当成页面提示。"""
+    await driver_page.set_content(
+        """
+        <footer class="yl-footer-wrapper">
+          <ul><li><a class="yl-hover-notice">关于优路</a></li></ul>
+        </footer>
+        <div class="site-header"><span class="notice">导航日志</span></div>
+        <div class="alert alert-error">用户名或密码错误</div>
+        """
+    )
+    alerts = await AlertExtractor().extract(driver_page)
+    texts = [alert.text for alert in alerts]
+    assert texts == ["用户名或密码错误"]
+
+
+@pytest.mark.asyncio
+async def test_alerts_are_capped_per_frame_by_level(driver_page) -> None:
+    """每帧提示数量应有上限，且错误级别优先保留。"""
+    await driver_page.set_content(
+        """
+        <div class="alert alert-error">错误一</div>
+        <div class="alert alert-error">错误二</div>
+        <div class="alert">信息一</div>
+        <div class="alert">信息二</div>
+        <div class="alert">信息三</div>
+        <div class="alert">信息四</div>
+        <div class="alert">信息五</div>
+        <div class="alert">信息六</div>
+        """
+    )
+    alerts = await AlertExtractor().extract(driver_page)
+    assert len(alerts) == 6
+    assert [alert.text for alert in alerts[:2]] == ["错误一", "错误二"]

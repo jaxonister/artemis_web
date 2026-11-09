@@ -573,9 +573,35 @@
         return text.startsWith("/") ? text : "/" + text;
     };
 
+    // 自绘的表单控件（复选框/单选框/开关）通常没有 text、aria-label，
+    // 只靠类名和点击事件工作，需要单独识别，否则模型只能去点旁边的文字。
+    const CONTROL_CLASS_PATTERN =
+        /(checkbox|check-box|icon-select|icon-radio|radio|switch)/i;
+
+    const controlKind = (element) => {
+        const marker = `${element.className || ""} ${element.id || ""}`;
+        const role = (element.getAttribute("role") || "").toLowerCase();
+        const type = (element.getAttribute("type") || "").toLowerCase();
+        if (type === "checkbox" || role === "checkbox") return "checkbox";
+        if (type === "radio" || role === "radio") return "radio";
+        if (role === "switch") return "switch";
+        if (!CONTROL_CLASS_PATTERN.test(marker)) return "";
+        if (/checkbox|check-box|icon-select/i.test(marker)) return "checkbox";
+        if (/radio/i.test(marker)) return "radio";
+        return "switch";
+    };
+
+    const CONTROL_NAMES = {
+        checkbox: "复选框",
+        radio: "单选框",
+        switch: "开关",
+    };
+
     const inferRole = (element) => {
         const role = (element.getAttribute("role") || "").toLowerCase();
         if (role) return role;
+        const kind = controlKind(element);
+        if (kind && !element.querySelector(CONTROL_SELECTOR)) return kind;
         const tag = element.tagName.toLowerCase();
         if (tag === "button") return "button";
         if (tag === "a") return "link";
@@ -598,11 +624,28 @@
         if (className.includes("close") || className.includes("关闭")) {
             return "关闭";
         }
+        const kind = controlKind(element);
+        if (kind && !element.querySelector(CONTROL_SELECTOR)) {
+            return CONTROL_NAMES[kind];
+        }
         const text = (element.innerText || element.textContent || "")
             .replace(/\s+/g, " ")
             .trim();
-        return text.slice(0, 60);
+        if (text) return text.slice(0, 60);
+        // 输入框没有文本，退回 placeholder / title / alt，避免只给出空名字。
+        const fallbackAttrs = ["placeholder", "title", "alt"];
+        for (const attr of fallbackAttrs) {
+            const value = (element.getAttribute(attr) || "").trim();
+            if (value) return value.slice(0, 60);
+        }
+        return "";
     };
+
+    const shortClassName = (element) =>
+        String(element.className || "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 40);
 
     const findDialogContext = (element) => {
         const selectors = [
@@ -640,6 +683,63 @@
             )
         );
 
+    // 自绘控件的补充 xpath 生成：从 html 起逐层带同级序号，保证唯一。
+    const buildXpath = (element) => {
+        const segments = [];
+        let current = element;
+        while (current && current.nodeType === 1) {
+            const tag = current.tagName.toLowerCase();
+            let index = 1;
+            let sibling = current.previousElementSibling;
+            while (sibling) {
+                if (sibling.tagName === current.tagName) index += 1;
+                sibling = sibling.previousElementSibling;
+            }
+            segments.unshift(`${tag}[${index}]`);
+            current = current.parentElement;
+        }
+        return "/" + segments.join("/");
+    };
+
+    const isRenderable = (element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        const style = window.getComputedStyle(element);
+        return style.display !== "none" && style.visibility !== "hidden";
+    };
+
+    const CONTROL_SELECTOR = [
+        'input[type="checkbox"]',
+        'input[type="radio"]',
+        '[role="checkbox"]',
+        '[role="radio"]',
+        '[role="switch"]',
+        '[class*="checkbox"]',
+        '[class*="check-box"]',
+        '[class*="icon-select"]',
+        '[class*="icon-radio"]',
+        '[class*="switch"]',
+    ].join(",");
+
+    const describe = (element, xpath) => {
+        const rect = element.getBoundingClientRect();
+        const name = inferName(element);
+        return {
+            xpath,
+            tag: element.tagName.toLowerCase(),
+            role: inferRole(element),
+            name,
+            class_name: name ? "" : shortClassName(element),
+            bbox: {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+            },
+            container: findDialogContext(element),
+        };
+    };
+
     const nodes = Object.values(map)
         .filter(
             (node) =>
@@ -650,9 +750,10 @@
         .sort((first, second) => first.highlightIndex - second.highlightIndex);
 
     const elements = [];
+    const seenXpaths = new Set();
     for (const node of nodes) {
         const xpath = normalizeXpath(node.xpath);
-        if (!xpath) continue;
+        if (!xpath || seenXpaths.has(xpath)) continue;
         let element = null;
         try {
             element = document.evaluate(
@@ -668,19 +769,26 @@
         if (!element || isNoise(element)) continue;
         const rect = element.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
-        elements.push({
-            xpath,
-            tag: element.tagName.toLowerCase(),
-            role: inferRole(element),
-            name: inferName(element),
-            bbox: {
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
-            },
-            container: findDialogContext(element),
-        });
+        seenXpaths.add(xpath);
+        elements.push(describe(element, xpath));
+    }
+
+    // 主遍历会漏掉无文本的自绘复选框/单选框/开关，这里补充扫描，
+    // 只取最内层控件，避免把外层容器也加进来。
+    let controls = [];
+    try {
+        controls = Array.from(document.querySelectorAll(CONTROL_SELECTOR));
+    } catch (error) {
+        controls = [];
+    }
+    for (const element of controls) {
+        if (!element.isConnected) continue;
+        if (element.querySelector(CONTROL_SELECTOR)) continue;
+        if (!isRenderable(element) || isNoise(element)) continue;
+        const xpath = buildXpath(element);
+        if (!xpath || seenXpaths.has(xpath)) continue;
+        seenXpaths.add(xpath);
+        elements.push(describe(element, xpath));
     }
 
     return elements;

@@ -1,11 +1,45 @@
 """提示词格式化单元测试。"""
 
-from artemis_web.drivers.types import AlertDescriptor
+from artemis_web.drivers.types import AlertDescriptor, ElementDescriptor
 from artemis_web.llm.prompts import (
     SYSTEM_PROMPT,
     build_user_prompt,
     format_alerts,
+    format_elements,
 )
+
+
+def test_format_elements_shows_tag_and_class_for_unnamed() -> None:
+    """无名元素应输出标签与类名，避免模型瞎猜。"""
+    text = format_elements(
+        [
+            ElementDescriptor(
+                ref="e1",
+                tag="i",
+                class_name="icon-eye",
+            )
+        ]
+    )
+    assert "tag=i" in text
+    assert "class=icon-eye" in text
+
+
+def test_format_elements_keeps_named_element_compact() -> None:
+    """有名称的元素不额外输出标签与类名。"""
+    text = format_elements(
+        [
+            ElementDescriptor(
+                ref="e1",
+                role="button",
+                name="立即登录",
+                tag="div",
+                class_name="btn-primary",
+            )
+        ]
+    )
+    assert 'button  "立即登录"' in text
+    assert "tag=" not in text
+    assert "class=" not in text
 
 
 def test_format_alerts_single() -> None:

@@ -7,10 +7,12 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from artemis_web.config.constants import (
+    DEFAULT_AUTO_SWITCH_NEW_PAGE,
     DEFAULT_BROWSER_ENGINE,
     DEFAULT_BROWSER_HEADLESS,
     DEFAULT_BROWSER_TIMEOUT_MS,
     DEFAULT_FEEDBACK_TIMEOUT_MS,
+    DEFAULT_MAX_ALERTS_PER_FRAME,
     DEFAULT_MAX_INTERACTIVE_ELEMENTS,
     DEFAULT_MAX_TEXT_ELEMENTS,
     DEFAULT_OPENAI_MODEL,
@@ -51,6 +53,10 @@ class Settings(BaseSettings):
     BROWSER_ENGINE: Literal["chromium", "firefox", "webkit"] = DEFAULT_BROWSER_ENGINE
     BROWSER_HEADLESS: bool = DEFAULT_BROWSER_HEADLESS
     BROWSER_TIMEOUT_MS: int = DEFAULT_BROWSER_TIMEOUT_MS
+
+    # 新标签页处理
+    ARTEMIS_WEB_AUTO_SWITCH_NEW_PAGE: bool = DEFAULT_AUTO_SWITCH_NEW_PAGE
+    ARTEMIS_WEB_MAX_ALERTS_PER_FRAME: int = DEFAULT_MAX_ALERTS_PER_FRAME
 
     # 任务配置
     TASK_MAX_STEPS: int = DEFAULT_TASK_MAX_STEPS

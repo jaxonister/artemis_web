@@ -4,12 +4,20 @@ from pathlib import Path
 
 from playwright.async_api import Page
 
+from artemis_web.config.settings import settings
 from artemis_web.drivers.types import AlertDescriptor
 from artemis_web.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _ALERTS_JS_PATH = Path(__file__).with_name("alerts_js.js")
+
+_LEVEL_PRIORITY = {
+    "error": 0,
+    "warning": 1,
+    "success": 2,
+    "info": 3,
+}
 
 
 class AlertExtractor:
@@ -20,6 +28,10 @@ class AlertExtractor:
 
     async def extract(self, page: Page) -> list[AlertDescriptor]:
         """提取当前页面的可见提示。
+
+        每一帧最多保留 ``ARTEMIS_WEB_MAX_ALERTS_PER_FRAME`` 条，
+        按 error → warning → success → info 优先级保留，
+        避免导航/列表类页面把上下文灌满。
 
         :param page: Playwright 页面对象。
         :return: 去重后的提示列表。
@@ -36,15 +48,22 @@ class AlertExtractor:
                     error,
                 )
                 continue
+            frame_alerts: list[AlertDescriptor] = []
             for raw_item in raw_items or []:
                 text = str(raw_item.get("text", "")).strip()
                 if not text or text in seen_texts:
                     continue
                 seen_texts.add(text)
-                alerts.append(
+                frame_alerts.append(
                     AlertDescriptor(
                         frame_index=frame_index,
                         **raw_item,
                     )
                 )
+            frame_alerts.sort(
+                key=lambda alert: _LEVEL_PRIORITY.get(alert.level, 99)
+            )
+            alerts.extend(
+                frame_alerts[: settings.ARTEMIS_WEB_MAX_ALERTS_PER_FRAME]
+            )
         return alerts

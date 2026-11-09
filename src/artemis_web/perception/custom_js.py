@@ -73,6 +73,12 @@ class CustomJsExtractor:
                 detail=f"实际类型：{type(raw_result).__name__}",
             )
         if not raw_result:
+            # 任务初始页是 about:blank，此时没有元素是正常状态，
+            # 应让模型先执行 navigate；真实页面返回空才视为失败。
+            if page.url == "about:blank" or page.url.startswith(
+                "about:"
+            ):
+                return []
             raise CustomJsError(
                 code="empty_result",
                 detail="自定义 JS 返回空数组",
@@ -227,6 +233,7 @@ class CustomJsExtractor:
             xpath=str(item.get("xpath") or ""),
             bbox=bbox,
             container=str(item.get("container") or ""),
+            class_name=str(item.get("class_name") or "")[:60],
         )
 
     @staticmethod

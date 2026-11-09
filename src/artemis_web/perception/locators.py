@@ -186,20 +186,29 @@ class LocatorResolver:
         frame: Frame,
     ) -> ResolvedLocator | None:
         """用描述符记录的唯一 CSS 路径消歧，并校验名称一致。"""
-        if not element.css_path:
+        if element.css_path:
+            selector_locator = frame.locator(element.css_path)
+        elif element.xpath:
+            xpath_value = element.xpath
+            if not xpath_value.startswith(("/", "(", ".")):
+                xpath_value = "/" + xpath_value
+            selector_locator = frame.locator(f"xpath={xpath_value}")
+        else:
             return None
         try:
-            css_locator = frame.locator(element.css_path)
-            if await css_locator.count() != 1:
+            if await selector_locator.count() != 1:
                 return None
-            if not await css_locator.first.is_visible():
+            if not await selector_locator.first.is_visible():
                 return None
-            if not await self._matches_name(css_locator.first, element):
+            if not await self._matches_name(
+                selector_locator.first,
+                element,
+            ):
                 return None
         except Exception:  # noqa: BLE001
             return None
         return ResolvedLocator(
-            locator=css_locator.first,
+            locator=selector_locator.first,
             strategy="css_disambiguated",
             count=1,
             frame_index=element.frame_index,

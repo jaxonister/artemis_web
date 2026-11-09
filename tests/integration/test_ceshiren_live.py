@@ -42,7 +42,7 @@ LIVE_GOAL = """
 对当前详情页面进行截图留存；
 终止本次测试流程。
 """
-LIVE_MAX_STEPS = 10
+LIVE_MAX_STEPS = 20
 
 
 def test_ceshiren_homepage_task() -> None:

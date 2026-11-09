@@ -27,6 +27,8 @@ from artemis_web.config.constants import (
     DEFAULT_BROWSER_ENGINE,
     DEFAULT_BROWSER_HEADLESS,
     DEFAULT_BROWSER_TIMEOUT_MS,
+    DEFAULT_NEW_PAGE_LOAD_TIMEOUT_MS,
+    DEFAULT_NEW_PAGE_SETTLE_MS,
     DEFAULT_SETTLE_INTERVAL_MS,
     DEFAULT_SETTLE_TIMEOUT_MS,
     DEFAULT_VIEWPORT_HEIGHT,
@@ -109,6 +111,8 @@ class PlaywrightDriver(BaseWebDriver):
         self._dialog_messages: list[str] = []
         self._alert_extractor = AlertExtractor()
         self._last_alerts: list[AlertDescriptor] = []
+        self._page_switch_token = 0
+        self._page_switch_tasks: set[asyncio.Task[None]] = set()
 
     @classmethod
     def from_page(cls, page: Page) -> "PlaywrightDriver":
@@ -162,9 +166,18 @@ class PlaywrightDriver(BaseWebDriver):
         """清空最近提示，避免跨动作复用。"""
         self._last_alerts = []
 
-    async def get_alerts(self) -> list[AlertDescriptor]:
-        """提取当前页面可见提示。"""
-        alerts = await self._alert_extractor.extract(self.page)
+    async def get_alerts(
+        self,
+        *,
+        page: Page | None = None,
+    ) -> list[AlertDescriptor]:
+        """提取页面可见提示。
+
+        :param page: 指定页面；默认使用当前活动页面。
+        :return: 提示列表。
+        """
+        target = page or self.page
+        alerts = await self._alert_extractor.extract(target)
         self._last_alerts = alerts
         return alerts
 
@@ -218,9 +231,48 @@ class PlaywrightDriver(BaseWebDriver):
             await self.start_trace()
 
     def _on_new_page(self, page: Page) -> None:
-        """新标签页出现时自动切换。"""
-        self._page = page
+        """新标签页出现后，等待其加载完成再切换。
+
+        新页刚创建时文档为空，立刻切换会让紧接着的页面快照
+        抽到空元素；因此这里先等 ``load`` 事件与一小段渲染时间。
+        关闭 ``ARTEMIS_WEB_AUTO_SWITCH_NEW_PAGE`` 时只登记新页不切换。
+        """
         page.on("dialog", self._on_dialog)
+        if not settings.ARTEMIS_WEB_AUTO_SWITCH_NEW_PAGE:
+            logger.info("新标签页未自动切换（开关关闭）：{}", page.url)
+            return
+        self._page_switch_token += 1
+        token = self._page_switch_token
+        task = asyncio.create_task(
+            self._switch_to_new_page(page=page, token=token)
+        )
+        self._page_switch_tasks.add(task)
+        task.add_done_callback(self._page_switch_tasks.discard)
+
+    async def _switch_to_new_page(self, *, page: Page, token: int) -> None:
+        """等待新标签页加载完成后切换为当前页。
+
+        :param page: 新创建的标签页。
+        :param token: 切换序号，只有最新一次切换才生效。
+        """
+        try:
+            await page.wait_for_load_state(
+                "load",
+                timeout=DEFAULT_NEW_PAGE_LOAD_TIMEOUT_MS,
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "新标签页等待 load 超时，仍尝试切换：{}，原因：{}",
+                page.url,
+                error,
+            )
+        if page.is_closed():
+            return
+        await asyncio.sleep(DEFAULT_NEW_PAGE_SETTLE_MS / 1000)
+        if token != self._page_switch_token:
+            return
+        self._page = page
+        logger.info("已切换到新标签页：{}", page.url)
 
     def _on_dialog(self, dialog) -> None:
         """默认接受弹窗并记录消息。"""
@@ -229,6 +281,9 @@ class PlaywrightDriver(BaseWebDriver):
 
     async def close(self) -> None:
         """停止 trace 并关闭浏览器。"""
+        for task in list(self._page_switch_tasks):
+            task.cancel()
+        self._page_switch_tasks.clear()
         if self._is_tracing:
             await self.stop_trace()
         if self._context is not None:
@@ -262,15 +317,17 @@ class PlaywrightDriver(BaseWebDriver):
         :param screenshot: 是否附带截图。
         :return: 页面快照。
         """
+        # 快照全过程锁定同一个页面对象：新标签页可能在稳定等待期间
+        # 出现并触发切换，若各处重新读取 self.page，会出现
+        # “等待旧页、抽取新页”的错位，抽到刚打开尚未渲染的空 DOM。
+        page = self.page
         is_stable = await wait_for_dom_stable(
-            self.page,
+            page,
             timeout_ms=DEFAULT_SETTLE_TIMEOUT_MS,
             interval_ms=DEFAULT_SETTLE_INTERVAL_MS,
         )
         if self._custom_js_extractor is not None:
-            raw_elements = await self._custom_js_extractor.extract(
-                self.page
-            )
+            raw_elements = await self._custom_js_extractor.extract(page)
             filtered_elements = raw_elements
             dropped_refs: list[str] = []
             extraction_mode = "custom_js"
@@ -287,7 +344,7 @@ class PlaywrightDriver(BaseWebDriver):
                     settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS
                 ),
             )
-            raw_elements = await extractor.extract(self.page)
+            raw_elements = await extractor.extract(page)
             filtered_elements = raw_elements
             dropped_refs = []
             extraction_mode = "builtin"
@@ -344,15 +401,15 @@ class PlaywrightDriver(BaseWebDriver):
             self._last_snapshot_signature = snapshot_signature
             self._last_refs = elements
 
-        title = await self.page.title()
+        title = await page.title()
         screenshot_base64 = ""
         if screenshot:
-            screenshot_bytes = await self.page.screenshot()
+            screenshot_bytes = await page.screenshot()
             screenshot_base64 = base64.b64encode(screenshot_bytes).decode("utf-8")
 
-        alerts = await self.get_alerts()
+        alerts = await self.get_alerts(page=page)
         return PageSnapshot(
-            url=self.page.url,
+            url=page.url,
             title=title,
             elements=elements,
             alerts=alerts,
@@ -897,6 +954,8 @@ class PlaywrightDriver(BaseWebDriver):
                 error_type=ErrorType.NOT_FOUND,
                 message=f"标签页索引越界：{index}",
             )
+        # 显式切换优先，作废尚未完成的新页自动切换任务。
+        self._page_switch_token += 1
         self._page = pages[index]
         await self._page.bring_to_front()
 
@@ -1068,9 +1127,12 @@ class PlaywrightDriver(BaseWebDriver):
         frame = self._frame_by_index(element.frame_index)
         point_x = element.bbox.x + element.bbox.width / 2
         point_y = element.bbox.y + element.bbox.height / 2
+        xpath_value = element.xpath
+        if xpath_value and not xpath_value.startswith(("/", "(", ".")):
+            xpath_value = "/" + xpath_value
         try:
             modal_text = await frame.evaluate(
-                """({x, y, selector}) => {
+                """({x, y, selector, xpath}) => {
                   const hit = document.elementFromPoint(x, y);
                   if (!hit) return null;
                   const modal = hit.closest(
@@ -1080,10 +1142,24 @@ class PlaywrightDriver(BaseWebDriver):
                     + ' [class*="overlay"]'
                   );
                   if (!modal) return null;
-                  const target = selector
-                    ? document.querySelector(selector)
-                    : null;
-                  if (target && (target === hit || target.contains(hit))) {
+                  let target = null;
+                  if (xpath) {
+                    try {
+                      target = document.evaluate(
+                        xpath,
+                        document,
+                        null,
+                        XPathResult.FIRST_ORDERED_NODE_TYPE,
+                        null
+                      ).singleNodeValue;
+                    } catch (error) {
+                      target = null;
+                    }
+                  } else if (selector) {
+                    target = document.querySelector(selector);
+                  }
+                  if (!target) return null;
+                  if (target === hit || target.contains(hit)) {
                     return null;
                   }
                   return (
@@ -1096,6 +1172,7 @@ class PlaywrightDriver(BaseWebDriver):
                     "x": point_x,
                     "y": point_y,
                     "selector": element.css_path,
+                    "xpath": xpath_value,
                 },
             )
         except Exception:  # noqa: BLE001

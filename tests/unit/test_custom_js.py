@@ -38,6 +38,45 @@ async def test_delivered_custom_js_extracts_close_button(
 
 
 @pytest.mark.asyncio
+async def test_delivered_custom_js_extracts_drawn_checkbox(
+    driver_page,
+) -> None:
+    """无文本的自绘复选框应被识别并命名。"""
+    await driver_page.goto((FIXTURES / "yl_modal.html").as_uri())
+    js_source = (
+        PROJECT_ROOT / "filters" / "custom_extractor.js"
+    ).read_text(encoding="utf-8")
+    elements = await CustomJsExtractor(
+        js_source=js_source,
+    ).extract(driver_page)
+    checkboxes = [
+        element
+        for element in elements
+        if element.role == "checkbox"
+    ]
+    assert len(checkboxes) == 1
+    assert checkboxes[0].name == "复选框"
+    assert checkboxes[0].xpath.endswith("/span[1]")
+
+
+@pytest.mark.asyncio
+async def test_custom_js_names_input_from_placeholder(
+    driver_page,
+) -> None:
+    """输入框没有文本时应用 placeholder 作为名称。"""
+    await driver_page.set_content(
+        "<input placeholder='请输入手机号'>"
+    )
+    js_source = (
+        PROJECT_ROOT / "filters" / "custom_extractor.js"
+    ).read_text(encoding="utf-8")
+    elements = await CustomJsExtractor(
+        js_source=js_source,
+    ).extract(driver_page)
+    assert elements[0].name == "请输入手机号"
+
+
+@pytest.mark.asyncio
 async def test_custom_js_returns_selected_elements(driver_page) -> None:
     """自定义 JS 返回的元素应被保留并补全字段。"""
     await driver_page.set_content(
@@ -64,11 +103,22 @@ async def test_custom_js_returns_selected_elements(driver_page) -> None:
 
 @pytest.mark.asyncio
 async def test_empty_result_fails(driver_page) -> None:
-    """空数组必须失败。"""
+    """真实页面返回空数组必须失败。"""
+    await driver_page.goto(
+        "data:text/html,<div>页面内容</div>"
+    )
     extractor = CustomJsExtractor(js_source="() => []")
     with pytest.raises(CustomJsError) as exc_info:
         await extractor.extract(driver_page)
     assert exc_info.value.code == "empty_result"
+
+
+@pytest.mark.asyncio
+async def test_empty_on_blank_page_allowed(driver_page) -> None:
+    """初始 about:blank 返回空数组应允许，让模型先导航。"""
+    await driver_page.goto("about:blank")
+    extractor = CustomJsExtractor(js_source="() => []")
+    assert await extractor.extract(driver_page) == []
 
 
 @pytest.mark.asyncio

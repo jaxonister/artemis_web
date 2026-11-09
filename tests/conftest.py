@@ -9,6 +9,19 @@ from artemis_web.drivers.playwright_driver import PlaywrightDriver
 from artemis_web.llm.fake import FakeLLMClient
 
 
+@pytest.fixture(autouse=True)
+def _disable_custom_js_by_default(monkeypatch) -> None:
+    """默认关闭自定义 JS，避免本地 ``.env`` 影响用例结果。
+
+    需要自定义 JS 的用例在测试体内自行 monkeypatch 打开。
+    """
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_ENABLED",
+        False,
+    )
+
+
 @pytest.fixture
 async def driver(monkeypatch) -> AsyncIterator[PlaywrightDriver]:
     """启动无头 Chromium 驱动，测试结束后关闭。"""

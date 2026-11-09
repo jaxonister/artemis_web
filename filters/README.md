@@ -14,7 +14,12 @@ ARTEMIS_WEB_CUSTOM_JS_DIR=./filters
 - 只返回高亮交互元素
 - 过滤 `header/footer/nav` 与广告位
 - 弹窗关闭按钮命名“关闭”，并带 `dialog: 标题` 上下文
-- 返回 `xpath / name / container / bbox`
+- 名称推断顺序：`aria-label` → 关闭类名 → 自绘控件类型 → 文本 →
+  `placeholder` → `title` → `alt`
+- 补充扫描无文本的自绘控件（类名含 `checkbox` / `icon-select` /
+  `icon-radio` / `switch`，或 `input[type=checkbox|radio]`），
+  命名为「复选框 / 单选框 / 开关」，避免模型去点旁边的协议文字
+- 返回 `xpath / name / container / bbox`，无名称元素附带 `class_name`
 
 直接开启开关即可使用；需要定制时修改该文件。
 
@@ -26,7 +31,7 @@ JS 是一个函数，返回**最终要展示给模型的元素数组**：
 - 没返回的元素 → 视为被过滤掉
 - 返回的元素必须带可执行定位：`xpath` / `selector` / `css_path`
 - 定位必须唯一且可见
-- 可选字段：`tag`、`role`、`name`、`label`、`placeholder`、`text`、`test_id`、`href`、`value`、`checked`、`is_enabled`、`bbox`、`container`
+- 可选字段：`tag`、`role`、`name`、`label`、`placeholder`、`text`、`test_id`、`href`、`value`、`checked`、`is_enabled`、`bbox`、`container`、`class_name`
 
 内置提取只负责补全这些字段与定位，不会再遍历整个页面。
 

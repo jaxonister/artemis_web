@@ -39,6 +39,8 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
 - 判断标准必须严格依据用户任务提示词，不要自行假设什么算错误。
 - 提交后不要连续重复点击同一个按钮，先看页面提示。
 - 点击登录/弹窗触发器后，先观察新出现的输入框并填写，不要重复点击触发器。
+- 勾选协议/条款时要点击复选框本身（名称含「复选框」或 `tag=input` 的控件），
+  不要点击协议文字行，文字里的链接会打开新标签页。
 - 如果元素列表里缺少预期的表单控件，先用 read 或说明情况，不要重复同一动作。
 - 同一个目标连续失败时，先 read 页面信息，再换策略。
 - 如果当前页面不是任务中指定的网址，先输出 navigate 到用户提示词里的 URL。
@@ -70,6 +72,12 @@ def format_elements(elements: list[ElementDescriptor]) -> str:
             parts.append(element.role)
         if element.name:
             parts.append(f'"{element.name}"')
+        if not element.role and not element.name:
+            # 无名元素至少给出标签与类名，避免模型对纯图标节点瞎猜。
+            if element.tag:
+                parts.append(f"tag={element.tag}")
+            if element.class_name:
+                parts.append(f"class={element.class_name}")
         if element.placeholder:
             parts.append(f'placeholder="{element.placeholder}"')
         if element.type:

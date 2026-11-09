@@ -62,6 +62,7 @@ class ElementDescriptor(BaseModel):
     bbox: BBox | None = None
     allows_coordinate_fallback: bool = False
     container: str = ""
+    class_name: str = ""
 
 
 class PageSnapshot(BaseModel):

@@ -29,10 +29,13 @@ async def test_driver_navigates_and_snapshots() -> None:
 
 @pytest.mark.asyncio
 async def test_new_page_event_switches_active_page(driver) -> None:
-    """新标签页出现后应自动切换到该页。"""
+    """新标签页加载完成后应自动切换到该页。"""
     new_page = await driver.context.new_page()
     await new_page.set_content("<title>Popup</title><h1>popup</h1>")
-    await asyncio.sleep(0.1)
+    for _ in range(50):
+        if driver.page is new_page:
+            break
+        await asyncio.sleep(0.1)
     assert driver.page is new_page
     assert await driver.page.title() == "Popup"
 

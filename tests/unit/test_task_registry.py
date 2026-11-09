@@ -93,6 +93,12 @@ async def test_custom_js_empty_fails_task(
         "() => []",
         encoding="utf-8",
     )
+    fake_llm.responses = [
+        {
+            "action": "navigate",
+            "url": "data:text/html,<div>页面内容</div>",
+        }
+    ]
     store = TraceStore(tmp_path / "traces")
     registry = TaskRegistry(store=store)
     task_id = await registry.start(
