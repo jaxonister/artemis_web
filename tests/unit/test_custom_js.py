@@ -1,5 +1,7 @@
 """自定义 JS 提取器单元测试。"""
 
+from pathlib import Path
+
 import pytest
 
 from artemis_web.config.settings import settings
@@ -8,6 +10,31 @@ from artemis_web.perception.custom_js import (
     CustomJsError,
     CustomJsExtractor,
 )
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "demo_site"
+PROJECT_ROOT = Path(__file__).parents[2]
+
+
+@pytest.mark.asyncio
+async def test_delivered_custom_js_extracts_close_button(
+    driver_page,
+) -> None:
+    """仓库内的 custom_extractor.js 应识别弹窗关闭按钮并过滤页脚。"""
+    await driver_page.goto((FIXTURES / "yl_modal.html").as_uri())
+    js_source = (
+        PROJECT_ROOT / "filters" / "custom_extractor.js"
+    ).read_text(encoding="utf-8")
+    elements = await CustomJsExtractor(
+        js_source=js_source,
+    ).extract(driver_page)
+    names = {element.name for element in elements}
+    assert "关闭" in names
+    close = next(
+        element for element in elements if element.name == "关闭"
+    )
+    assert close.container.startswith("dialog:")
+    assert "关于我们" not in names
+    assert "首页" not in names
 
 
 @pytest.mark.asyncio

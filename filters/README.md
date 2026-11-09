@@ -9,6 +9,15 @@ ARTEMIS_WEB_CUSTOM_JS_DIR=./filters
 
 系统会固定读取本目录下的 `custom_extractor.js`。
 
+本目录已包含一份基于 DOM 树构建逻辑适配好的 `custom_extractor.js`：
+
+- 只返回高亮交互元素
+- 过滤 `header/footer/nav` 与广告位
+- 弹窗关闭按钮命名“关闭”，并带 `dialog: 标题` 上下文
+- 返回 `xpath / name / container / bbox`
+
+直接开启开关即可使用；需要定制时修改该文件。
+
 ## 契约
 
 JS 是一个函数，返回**最终要展示给模型的元素数组**：
