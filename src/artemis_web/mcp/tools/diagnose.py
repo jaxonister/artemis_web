@@ -5,6 +5,7 @@ import platform
 import sys
 from pathlib import Path
 
+from artemis_web.config.constants import CUSTOM_JS_FILENAME
 from artemis_web.config.settings import settings
 from artemis_web.mcp.instance import mcp
 
@@ -54,37 +55,26 @@ async def run_diagnosis() -> dict:
         }
     )
 
-    filter_source = settings.ARTEMIS_WEB_ELEMENT_FILTER_JS
-    if filter_source:
-        candidate = Path(filter_source).expanduser()
-        if candidate.is_file():
-            checks.append(
-                {
-                    "name": "element_filter_js",
-                    "ok": True,
-                    "detail": str(candidate),
-                }
-            )
-        elif not filter_source.strip().endswith(".js"):
-            checks.append(
-                {
-                    "name": "element_filter_js",
-                    "ok": True,
-                    "detail": "内联 JS",
-                }
-            )
-        else:
-            checks.append(
-                {
-                    "name": "element_filter_js",
-                    "ok": False,
-                    "detail": f"文件不存在：{filter_source}",
-                }
-            )
+    if settings.ARTEMIS_WEB_CUSTOM_JS_ENABLED:
+        custom_js_path = (
+            Path(settings.ARTEMIS_WEB_CUSTOM_JS_DIR)
+            / CUSTOM_JS_FILENAME
+        )
+        checks.append(
+            {
+                "name": "custom_js",
+                "ok": custom_js_path.is_file(),
+                "detail": (
+                    str(custom_js_path)
+                    if custom_js_path.is_file()
+                    else f"文件不存在：{custom_js_path}"
+                ),
+            }
+        )
     else:
         checks.append(
             {
-                "name": "element_filter_js",
+                "name": "custom_js",
                 "ok": True,
                 "detail": "未启用",
             }

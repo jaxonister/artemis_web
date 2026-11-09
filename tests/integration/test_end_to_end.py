@@ -33,7 +33,6 @@ async def test_end_to_end_run_trace_report_and_codegen(
     registry = TaskRegistry(store=store)
     task_id = await registry.start(
         goal="登录",
-        filter_js=None,
         human_takeover=False,
         llm=fake_llm,
         headless=True,

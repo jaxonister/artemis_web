@@ -33,4 +33,10 @@ def locator_to_code(element: dict) -> str:
     if css_path:
         return f"page.locator({css_path!r})"
 
+    xpath = str(element.get("xpath") or "").strip()
+    if xpath:
+        if not xpath.startswith(("/", "(", ".")):
+            xpath = "/" + xpath
+        return f"page.locator('xpath={xpath}')"
+
     raise ValueError("元素缺少可生成测试代码的定位信息")

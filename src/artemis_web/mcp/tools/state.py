@@ -11,14 +11,12 @@ from artemis_web.mcp.tools.task import error_json, get_registry
 async def web_get_page_state(
     task_id: str,
     view_type: str = "elements",
-    apply_filter: bool = True,
 ) -> str:
     """查看运行中任务的当前页面状态。
 
     Args:
         task_id: 任务 ID。
         view_type: ``elements`` 返回元素列表，``screenshot`` 保存并返回截图路径。
-        apply_filter: 是否应用自定义元素过滤器。
     """
     try:
         runner = get_registry().get_runner(task_id)
@@ -29,7 +27,6 @@ async def web_get_page_state(
             )
         snapshot = await runner.driver.snapshot(
             screenshot=(view_type == "screenshot"),
-            apply_filter=apply_filter,
         )
         if view_type == "screenshot":
             task_dir = get_registry().store.task_dir(task_id)

@@ -146,7 +146,10 @@ def build_report_model_from_data(
         "headless": bool(status.get("headless", False)),
         "start_url": first_navigate,
         "extraction_mode": last_perception.get("extraction_mode", ""),
-        "filter_js_sha256": last_perception.get("filter_js_sha256", ""),
+        "custom_js_sha256": last_perception.get(
+            "custom_js_sha256",
+            "",
+        ),
         "extracted_count": last_perception.get("extracted_count", 0),
         "dropped_count": last_perception.get("dropped_count", 0),
         "settle_timeout": last_perception.get("settle_timeout", False),

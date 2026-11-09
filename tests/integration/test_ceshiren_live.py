@@ -58,7 +58,6 @@ def test_ceshiren_homepage_task() -> None:
 
     task_id = registry.run_sync(
         goal=LIVE_GOAL,
-        filter_js=None,
         human_takeover=False,
         llm=llm,
         headless=False,

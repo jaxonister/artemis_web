@@ -89,6 +89,18 @@ class LocatorResolver:
             )
         if element.css_path:
             specs.append(("css", lambda: frame.locator(element.css_path)))
+        if element.xpath:
+            xpath_value = element.xpath
+            if not xpath_value.startswith(("/", "(", ".")):
+                xpath_value = "/" + xpath_value
+            specs.append(
+                (
+                    "xpath",
+                    lambda value=xpath_value: frame.locator(
+                        f"xpath={value}"
+                    ),
+                )
+            )
 
         candidates: list[tuple[str, Locator]] = []
         for strategy, factory in specs:

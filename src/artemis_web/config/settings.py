@@ -11,7 +11,6 @@ from artemis_web.config.constants import (
     DEFAULT_BROWSER_HEADLESS,
     DEFAULT_BROWSER_TIMEOUT_MS,
     DEFAULT_FEEDBACK_TIMEOUT_MS,
-    DEFAULT_FILTER_TIMEOUT_MS,
     DEFAULT_MAX_INTERACTIVE_ELEMENTS,
     DEFAULT_MAX_TEXT_ELEMENTS,
     DEFAULT_OPENAI_MODEL,
@@ -22,6 +21,7 @@ from artemis_web.config.constants import (
     DEFAULT_VISION_MODE,
 )
 from artemis_web.config.paths import (
+    DEFAULT_FILTERS_DIR,
     DEFAULT_LOG_DIR,
     DEFAULT_TRACES_DIR,
     PROJECT_ROOT,
@@ -65,8 +65,8 @@ class Settings(BaseSettings):
     ] = DEFAULT_VISION_MODE
 
     # 自定义元素过滤器
-    ARTEMIS_WEB_ELEMENT_FILTER_JS: str | None = None
-    ARTEMIS_WEB_ELEMENT_FILTER_TIMEOUT_MS: int = DEFAULT_FILTER_TIMEOUT_MS
+    ARTEMIS_WEB_CUSTOM_JS_ENABLED: bool = False
+    ARTEMIS_WEB_CUSTOM_JS_DIR: Path = Field(default=DEFAULT_FILTERS_DIR)
     ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS: int = (
         DEFAULT_MAX_INTERACTIVE_ELEMENTS
     )
@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     @field_validator(
         "ARTEMIS_WEB_TRACES_DIR",
         "ARTEMIS_WEB_LOG_DIR",
+        "ARTEMIS_WEB_CUSTOM_JS_DIR",
         mode="after",
     )
     @classmethod

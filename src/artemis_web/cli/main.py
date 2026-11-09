@@ -71,11 +71,6 @@ def _create_llm() -> LLMClient:
 def run(
     goal: str = typer.Argument(..., help="自然语言任务目标（包含目标 URL）"),
     headed: bool = typer.Option(False, "--headed", help="使用有头浏览器"),
-    filter_js: str | None = typer.Option(
-        None,
-        "--filter-js",
-        help="自定义元素过滤器（文件路径或内联 JS）",
-    ),
     max_steps: int | None = typer.Option(None, "--max-steps", help="最大步数"),
     takeover: bool = typer.Option(
         False,
@@ -89,7 +84,6 @@ def run(
         _run_task(
             goal=goal,
             headed=headed,
-            filter_js=filter_js,
             max_steps=max_steps,
             takeover=takeover,
         )
@@ -100,14 +94,12 @@ async def _run_task(
     *,
     goal: str,
     headed: bool,
-    filter_js: str | None,
     max_steps: int | None,
     takeover: bool,
 ) -> None:
     registry = TaskRegistry(store=_store())
     task_id = await registry.start(
         goal=goal,
-        filter_js=filter_js,
         human_takeover=takeover,
         llm=_create_llm(),
         headless=resolve_cli_headless(headed),
@@ -285,13 +277,8 @@ def generate(
 @app.command()
 def extract(
     url: str = typer.Argument(..., help="目标 URL"),
-    filter_js: str | None = typer.Option(
-        None,
-        "--filter-js",
-        help="自定义元素过滤器",
-    ),
 ) -> None:
-    """提取页面元素并对比过滤前后结果。"""
+    """提取页面元素并打印结果。"""
     _prepare_logging()
 
     async def _extract() -> None:
@@ -299,16 +286,14 @@ def extract(
             engine=settings.BROWSER_ENGINE,
             headless=True,
             timeout_ms=settings.BROWSER_TIMEOUT_MS,
-            filter_js=filter_js or settings.ARTEMIS_WEB_ELEMENT_FILTER_JS,
         )
         await driver.launch()
         try:
             await driver.navigate(url)
-            raw_snapshot = await driver.snapshot(apply_filter=False)
-            filtered_snapshot = await driver.snapshot(apply_filter=True)
-            console.print(f"原始元素数：{len(raw_snapshot.elements)}")
-            console.print(f"过滤后元素数：{len(filtered_snapshot.elements)}")
-            console.print(format_elements(filtered_snapshot.elements))
+            snapshot = await driver.snapshot()
+            console.print(f"提取模式：{snapshot.extraction_mode}")
+            console.print(f"元素数：{len(snapshot.elements)}")
+            console.print(format_elements(snapshot.elements))
         finally:
             await driver.close()
 

@@ -22,11 +22,11 @@ from playwright.async_api import (
 )
 
 from artemis_web.config.constants import (
+    CUSTOM_JS_FILENAME,
+    DEFAULT_ACTION_TIMEOUT_MS,
     DEFAULT_BROWSER_ENGINE,
     DEFAULT_BROWSER_HEADLESS,
-    DEFAULT_ACTION_TIMEOUT_MS,
     DEFAULT_BROWSER_TIMEOUT_MS,
-    DEFAULT_FILTER_TIMEOUT_MS,
     DEFAULT_SETTLE_INTERVAL_MS,
     DEFAULT_SETTLE_TIMEOUT_MS,
     DEFAULT_VIEWPORT_HEIGHT,
@@ -43,12 +43,15 @@ from artemis_web.drivers.types import (
     PageSnapshot,
 )
 from artemis_web.perception.alerts import AlertExtractor
+from artemis_web.perception.custom_js import (
+    CustomJsConfigError,
+    CustomJsExtractor,
+)
 from artemis_web.perception.extractor import (
     DomExtractor,
     assign_refs,
     is_interactive_element,
 )
-from artemis_web.perception.filter import ElementFilter, FilterConfigError
 from artemis_web.perception.locators import LocatorResolver, ResolvedLocator
 from artemis_web.perception.stability import wait_for_dom_stable
 from artemis_web.utils.logger import get_logger
@@ -71,8 +74,6 @@ class PlaywrightDriver(BaseWebDriver):
         viewport_height: int = DEFAULT_VIEWPORT_HEIGHT,
         trace_dir: Path | None = None,
         video_dir: Path | None = None,
-        filter_js: str | None = None,
-        filter_timeout_ms: int = DEFAULT_FILTER_TIMEOUT_MS,
         action_timeout_ms: int = DEFAULT_ACTION_TIMEOUT_MS,
     ) -> None:
         self._engine = engine
@@ -83,8 +84,19 @@ class PlaywrightDriver(BaseWebDriver):
         self._viewport_height = viewport_height
         self._trace_dir = trace_dir
         self._video_dir = video_dir
-        self._filter_js_source = self._load_filter_js(filter_js)
-        self._filter_timeout_ms = filter_timeout_ms
+        self._custom_js_extractor: CustomJsExtractor | None = None
+        if settings.ARTEMIS_WEB_CUSTOM_JS_ENABLED:
+            custom_js_path = (
+                Path(settings.ARTEMIS_WEB_CUSTOM_JS_DIR)
+                / CUSTOM_JS_FILENAME
+            )
+            if not custom_js_path.is_file():
+                raise CustomJsConfigError(
+                    f"自定义 JS 文件不存在：{custom_js_path}"
+                )
+            self._custom_js_extractor = CustomJsExtractor(
+                js_source=custom_js_path.read_text(encoding="utf-8")
+            )
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
@@ -106,18 +118,6 @@ class PlaywrightDriver(BaseWebDriver):
         driver._context = page.context
         driver._browser = page.context.browser
         return driver
-
-    @staticmethod
-    def _load_filter_js(source: str | None) -> str | None:
-        """加载过滤器 JS，支持文件路径与内联源码。"""
-        if not source:
-            return None
-        candidate = Path(source).expanduser()
-        if candidate.is_file():
-            return candidate.read_text(encoding="utf-8")
-        if source.strip().endswith(".js"):
-            raise FilterConfigError(f"过滤器 JS 文件不存在：{source}")
-        return source
 
     @property
     def page(self) -> Page:
@@ -256,12 +256,10 @@ class PlaywrightDriver(BaseWebDriver):
         self,
         *,
         screenshot: bool = False,
-        apply_filter: bool = True,
     ) -> PageSnapshot:
         """采集当前页面快照。
 
         :param screenshot: 是否附带截图。
-        :param apply_filter: 是否应用自定义 JS 过滤器。
         :return: 页面快照。
         """
         is_stable = await wait_for_dom_stable(
@@ -269,42 +267,55 @@ class PlaywrightDriver(BaseWebDriver):
             timeout_ms=DEFAULT_SETTLE_TIMEOUT_MS,
             interval_ms=DEFAULT_SETTLE_INTERVAL_MS,
         )
-        extractor = DomExtractor(
-            max_interactive_elements=(
+        if self._custom_js_extractor is not None:
+            raw_elements = await self._custom_js_extractor.extract(
+                self.page
+            )
+            filtered_elements = raw_elements
+            dropped_refs: list[str] = []
+            extraction_mode = "custom_js"
+            custom_js_sha256 = self._custom_js_extractor.sha256
+            truncated_by_cap = False
+            cap_interactive = 0
+            cap_text = 0
+        else:
+            extractor = DomExtractor(
+                max_interactive_elements=(
+                    settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
+                ),
+                max_text_elements=(
+                    settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS
+                ),
+            )
+            raw_elements = await extractor.extract(self.page)
+            filtered_elements = raw_elements
+            dropped_refs = []
+            extraction_mode = "builtin"
+            custom_js_sha256 = ""
+            cap_interactive = (
                 settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
-            ),
-            max_text_elements=settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS,
-        )
-        raw_elements = await extractor.extract(self.page)
+            )
+            cap_text = settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS
+
         interactive_count = sum(
-            1 for element in raw_elements
+            1 for element in filtered_elements
             if is_interactive_element(element)
         )
-        text_count = len(raw_elements) - interactive_count
-        truncated_by_cap = (
-            interactive_count
-            >= settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
-            or text_count >= settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS
-        )
-        filtered_elements = raw_elements
-        if apply_filter and self._filter_js_source:
-            filtered_elements = await ElementFilter(
-                js_source=self._filter_js_source,
-                timeout_ms=self._filter_timeout_ms,
-            ).apply(self.page, raw_elements)
-
-        raw_source_refs = {
-            element.source_ref for element in raw_elements if element.source_ref
-        }
-        kept_source_refs = {
-            element.source_ref
-            for element in filtered_elements
-            if element.source_ref
-        }
-        dropped_refs = sorted(raw_source_refs - kept_source_refs)
+        text_count = len(filtered_elements) - interactive_count
+        if extraction_mode == "builtin":
+            truncated_by_cap = (
+                interactive_count >= cap_interactive
+                or text_count >= cap_text
+            )
 
         signature_payload = [
-            (element.css_path, element.role, element.name, element.tag)
+            (
+                element.css_path,
+                element.xpath,
+                element.role,
+                element.name,
+                element.tag,
+            )
             for element in filtered_elements
         ]
         snapshot_signature = hashlib.sha256(
@@ -339,7 +350,6 @@ class PlaywrightDriver(BaseWebDriver):
             screenshot_bytes = await self.page.screenshot()
             screenshot_base64 = base64.b64encode(screenshot_bytes).decode("utf-8")
 
-        filter_enabled = bool(apply_filter and self._filter_js_source)
         alerts = await self.get_alerts()
         return PageSnapshot(
             url=self.page.url,
@@ -352,23 +362,15 @@ class PlaywrightDriver(BaseWebDriver):
             snapshot_id=uuid.uuid4().hex,
             extracted_count=len(raw_elements),
             dropped_count=len(raw_elements) - len(filtered_elements),
-            extraction_mode="builtin+filter" if filter_enabled else "builtin",
-            filter_js_sha256=(
-                hashlib.sha256(
-                    self._filter_js_source.encode("utf-8")
-                ).hexdigest()
-                if self._filter_js_source
-                else ""
-            ),
+            extraction_mode=extraction_mode,
+            custom_js_sha256=custom_js_sha256,
             dropped_refs=dropped_refs,
             settle_timeout=not is_stable,
             interactive_count=interactive_count,
             text_count=text_count,
             truncated_by_cap=truncated_by_cap,
-            cap_interactive=(
-                settings.ARTEMIS_WEB_MAX_INTERACTIVE_ELEMENTS
-            ),
-            cap_text=settings.ARTEMIS_WEB_MAX_TEXT_ELEMENTS,
+            cap_interactive=cap_interactive,
+            cap_text=cap_text,
         )
 
     async def _resolve(

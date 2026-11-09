@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from artemis_web.config.settings import settings
 from artemis_web.runtime.human_handoff import HumanHandoff
 from artemis_web.runtime.sessions import resolve_browser_options
 from artemis_web.runtime.task_registry import TaskRegistry
@@ -19,7 +20,6 @@ async def test_registry_starts_and_reports_status(tmp_path, fake_llm) -> None:
     registry = TaskRegistry(store=store)
     task_id = await registry.start(
         goal="打开页面",
-        filter_js=None,
         human_takeover=False,
         llm=fake_llm,
     )
@@ -42,13 +42,26 @@ def test_human_takeover_keeps_headless_when_not_needed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_filter_js_fails_task(tmp_path, fake_llm) -> None:
-    """过滤器文件不存在时任务应失败并给出 filter_js_error。"""
-    store = TraceStore(tmp_path)
+async def test_missing_custom_js_fails_task(
+    tmp_path,
+    fake_llm,
+    monkeypatch,
+) -> None:
+    """自定义 JS 文件不存在时任务应失败并给出 custom_js_error。"""
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_ENABLED",
+        True,
+    )
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_DIR",
+        tmp_path,
+    )
+    store = TraceStore(tmp_path / "traces")
     registry = TaskRegistry(store=store)
     task_id = await registry.start(
         goal="x",
-        filter_js="./definitely_missing_filter.js",
         human_takeover=False,
         llm=fake_llm,
         headless=True,
@@ -56,23 +69,34 @@ async def test_missing_filter_js_fails_task(tmp_path, fake_llm) -> None:
     await registry.wait(task_id)
     status = registry.get(task_id)
     assert status["status"] == "failed"
-    assert status.get("error") == "filter_js_error"
+    assert status.get("error") == "custom_js_error"
 
 
 @pytest.mark.asyncio
-async def test_filter_failure_maps_error_code(tmp_path, fake_llm) -> None:
-    """过滤器返回空数组时任务失败并映射 filter_js_error。"""
-    fake_llm.responses = [
-        {
-            "action": "navigate",
-            "url": (FIXTURES / "login.html").as_uri(),
-        }
-    ]
-    store = TraceStore(tmp_path)
+async def test_custom_js_empty_fails_task(
+    tmp_path,
+    fake_llm,
+    monkeypatch,
+) -> None:
+    """自定义 JS 返回空数组时任务失败并映射 custom_js_error。"""
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_ENABLED",
+        True,
+    )
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_DIR",
+        tmp_path,
+    )
+    (tmp_path / "custom_extractor.js").write_text(
+        "() => []",
+        encoding="utf-8",
+    )
+    store = TraceStore(tmp_path / "traces")
     registry = TaskRegistry(store=store)
     task_id = await registry.start(
         goal="打开登录页",
-        filter_js="(elements) => []",
         human_takeover=False,
         llm=fake_llm,
         headless=True,
@@ -80,7 +104,7 @@ async def test_filter_failure_maps_error_code(tmp_path, fake_llm) -> None:
     await registry.wait(task_id)
     status = registry.get(task_id)
     assert status["status"] == "failed"
-    assert status.get("error") == "filter_js_error"
+    assert status.get("error") == "custom_js_error"
 
 
 @pytest.mark.asyncio

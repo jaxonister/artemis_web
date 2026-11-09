@@ -58,6 +58,7 @@ class ElementDescriptor(BaseModel):
     is_visible: bool = True
     frame_index: int = 0
     css_path: str = ""
+    xpath: str = ""
     bbox: BBox | None = None
     allows_coordinate_fallback: bool = False
     container: str = ""
@@ -79,7 +80,7 @@ class PageSnapshot(BaseModel):
     extracted_count: int = 0
     dropped_count: int = 0
     extraction_mode: str = "builtin"
-    filter_js_sha256: str = ""
+    custom_js_sha256: str = ""
     dropped_refs: list[str] = Field(default_factory=list)
     settle_timeout: bool = False
     interactive_count: int = 0

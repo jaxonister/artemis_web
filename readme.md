@@ -9,7 +9,9 @@
   click_sequence、hover/drag/swipe、select/check、navigate/history/reload/tabs、
   scroll、wait、read、assert、screenshot。
 - DOM/可访问性树优先的元素感知，截图兜底；交互元素优先、弹窗子树优先，
-  交互/文本配额可配置；支持自定义 JS 过滤页面噪声。
+  交互/文本配额可配置。
+- 可选自定义 JS 提取器：开启后先执行 `filters/custom_extractor.js`，
+  由 JS 返回最终元素集合，内置逻辑只补全定位与字段；空结果直接失败。
 - 多级语义定位（test_id → role/name → label → placeholder → text → CSS），
   多命中先用唯一 CSS 路径消歧；坐标兜底仅限 canvas。
 - 页面提示/告警提取 + 提交后反馈等待；支持 `read(alerts)`、

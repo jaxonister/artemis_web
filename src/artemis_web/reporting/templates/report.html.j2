@@ -199,7 +199,7 @@
     <h2>环境</h2>
     <div class="grid">
       <div>提取模式<b>{{ report.environment.get('extraction_mode') or '—' }}</b></div>
-      <div>过滤 JS 哈希<b>{{ report.environment.get('filter_js_sha256') or '—' }}</b></div>
+      <div>自定义 JS 哈希<b>{{ report.environment.get('custom_js_sha256') or '—' }}</b></div>
       <div>提取 / 丢弃元素<b>{{ report.environment.get('extracted_count', 0) }} / {{ report.environment.get('dropped_count', 0) }}</b></div>
       <div>settle 超时<b>{{ report.environment.get('settle_timeout') }}</b></div>
     </div>

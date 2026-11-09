@@ -12,7 +12,7 @@ from artemis_web.config.constants import DEFAULT_TASK_MAX_STEPS
 from artemis_web.config.settings import settings
 from artemis_web.constants import ErrorType, TaskStatus
 from artemis_web.drivers.playwright_driver import PlaywrightDriver
-from artemis_web.perception.filter import FilterConfigError
+from artemis_web.perception.custom_js import CustomJsConfigError
 from artemis_web.reporting import write_reports
 from artemis_web.runtime.human_handoff import HumanHandoff
 from artemis_web.runtime.sessions import resolve_browser_options
@@ -44,7 +44,6 @@ class TaskRegistry:
         self,
         *,
         goal: str,
-        filter_js: str | None,
         human_takeover: bool,
         llm: JsonLLM,
         driver_factory: DriverFactory | None = None,
@@ -65,7 +64,6 @@ class TaskRegistry:
             self._run_task(
                 task_id=task_id,
                 goal=goal,
-                filter_js=filter_js,
                 human_takeover=human_takeover,
                 llm=llm,
                 driver_factory=driver_factory,
@@ -80,7 +78,6 @@ class TaskRegistry:
         self,
         *,
         goal: str,
-        filter_js: str | None,
         human_takeover: bool,
         llm: JsonLLM,
         driver_factory: DriverFactory | None = None,
@@ -97,7 +94,6 @@ class TaskRegistry:
         async def _execute() -> str:
             task_id = await self.start(
                 goal=goal,
-                filter_js=filter_js,
                 human_takeover=human_takeover,
                 llm=llm,
                 driver_factory=driver_factory,
@@ -114,7 +110,6 @@ class TaskRegistry:
         *,
         task_id: str,
         goal: str,
-        filter_js: str | None,
         human_takeover: bool,
         llm: JsonLLM,
         driver_factory: DriverFactory | None,
@@ -127,7 +122,6 @@ class TaskRegistry:
         try:
             driver = self._build_driver(
                 task_id=task_id,
-                filter_js=filter_js,
                 human_takeover=human_takeover,
                 driver_factory=driver_factory,
                 headless=headless,
@@ -155,12 +149,12 @@ class TaskRegistry:
             result.headless = driver.is_headless
             self._results[task_id] = result
             recorder.finalize(result=result)
-        except FilterConfigError as error:
+        except CustomJsConfigError as error:
             self._store.write_status(
                 task_id=task_id,
                 status=TaskStatus.FAILED,
                 summary=str(error),
-                error=ErrorType.FILTER_JS_ERROR.value,
+                error=ErrorType.CUSTOM_JS_ERROR.value,
             )
         except asyncio.CancelledError:
             self._store.write_status(
@@ -196,7 +190,6 @@ class TaskRegistry:
         self,
         *,
         task_id: str,
-        filter_js: str | None,
         human_takeover: bool,
         driver_factory: DriverFactory | None,
         headless: bool | None,
@@ -205,7 +198,6 @@ class TaskRegistry:
             return driver_factory(
                 task_id=task_id,
                 human_takeover=human_takeover,
-                filter_js=filter_js,
             )
         resolved_headless = (
             settings.BROWSER_HEADLESS if headless is None else headless
@@ -221,8 +213,6 @@ class TaskRegistry:
             timeout_ms=settings.BROWSER_TIMEOUT_MS,
             trace_dir=playwright_dir,
             video_dir=playwright_dir / "video",
-            filter_js=filter_js or settings.ARTEMIS_WEB_ELEMENT_FILTER_JS,
-            filter_timeout_ms=settings.ARTEMIS_WEB_ELEMENT_FILTER_TIMEOUT_MS,
         )
 
     def _record_transcript(

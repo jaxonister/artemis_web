@@ -45,7 +45,6 @@ def _create_llm() -> LLMClient:
 @mcp.tool()
 async def web_run_task(
     goal: str,
-    filter_js: str | None = None,
     headless: bool | None = None,
     max_steps: int | None = None,
     human_takeover: bool = False,
@@ -54,7 +53,6 @@ async def web_run_task(
 
     Args:
         goal: 自然语言任务目标（包含要访问的 URL）。
-        filter_js: 可选的自定义元素过滤器（文件路径或内联 JS）。
         headless: 是否无头；省略则使用配置默认值。
         max_steps: 最大步数；省略则使用配置默认值。
         human_takeover: 是否允许人工接管（会强制有头浏览器）。
@@ -62,7 +60,6 @@ async def web_run_task(
     try:
         task_id = await get_registry().start(
             goal=goal,
-            filter_js=filter_js,
             human_takeover=human_takeover,
             llm=_create_llm(),
             headless=headless,

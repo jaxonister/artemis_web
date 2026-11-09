@@ -1,0 +1,137 @@
+"""自定义 JS 提取器单元测试。"""
+
+import pytest
+
+from artemis_web.config.settings import settings
+from artemis_web.drivers.playwright_driver import PlaywrightDriver
+from artemis_web.perception.custom_js import (
+    CustomJsError,
+    CustomJsExtractor,
+)
+
+
+@pytest.mark.asyncio
+async def test_custom_js_returns_selected_elements(driver_page) -> None:
+    """自定义 JS 返回的元素应被保留并补全字段。"""
+    await driver_page.set_content(
+        '<button aria-label="关闭">X</button>'
+        "<footer><a href='/'>首页</a></footer>"
+    )
+    extractor = CustomJsExtractor(
+        js_source=(
+            "() => [{"
+            "xpath: '/html/body/button',"
+            "name: '关闭',"
+            "container: 'dialog: 测试'"
+            "}]"
+        )
+    )
+    elements = await extractor.extract(driver_page)
+    assert len(elements) == 1
+    element = elements[0]
+    assert element.name == "关闭"
+    assert element.xpath == "/html/body/button"
+    assert element.container == "dialog: 测试"
+    assert element.bbox is not None
+
+
+@pytest.mark.asyncio
+async def test_empty_result_fails(driver_page) -> None:
+    """空数组必须失败。"""
+    extractor = CustomJsExtractor(js_source="() => []")
+    with pytest.raises(CustomJsError) as exc_info:
+        await extractor.extract(driver_page)
+    assert exc_info.value.code == "empty_result"
+
+
+@pytest.mark.asyncio
+async def test_non_array_result_fails(driver_page) -> None:
+    """非数组返回值必须失败。"""
+    extractor = CustomJsExtractor(js_source="() => ({ok: true})")
+    with pytest.raises(CustomJsError) as exc_info:
+        await extractor.extract(driver_page)
+    assert exc_info.value.code == "return_not_array"
+
+
+@pytest.mark.asyncio
+async def test_missing_locator_fails(driver_page) -> None:
+    """缺少 xpath/selector 的项必须失败。"""
+    extractor = CustomJsExtractor(js_source="() => [{name: '无定位'}]")
+    with pytest.raises(CustomJsError) as exc_info:
+        await extractor.extract(driver_page)
+    assert exc_info.value.code == "invalid_element"
+
+
+@pytest.mark.asyncio
+async def test_missing_target_fails(driver_page) -> None:
+    """xpath 不存在时必须失败。"""
+    extractor = CustomJsExtractor(
+        js_source="() => [{xpath: '/html/body/nope'}]"
+    )
+    with pytest.raises(CustomJsError) as exc_info:
+        await extractor.extract(driver_page)
+    assert exc_info.value.code == "new_element_not_found"
+
+
+@pytest.mark.asyncio
+async def test_hidden_element_fails(driver_page) -> None:
+    """不可见元素必须失败。"""
+    await driver_page.set_content(
+        '<button style="display:none">隐藏</button>'
+    )
+    extractor = CustomJsExtractor(
+        js_source="() => [{xpath: '/html/body/button'}]"
+    )
+    with pytest.raises(CustomJsError) as exc_info:
+        await extractor.extract(driver_page)
+    assert exc_info.value.code == "new_element_not_visible"
+
+
+@pytest.mark.asyncio
+async def test_script_error_fails(driver_page) -> None:
+    """JS 抛异常必须失败。"""
+    extractor = CustomJsExtractor(
+        js_source="() => { throw new Error('boom') }"
+    )
+    with pytest.raises(CustomJsError) as exc_info:
+        await extractor.extract(driver_page)
+    assert exc_info.value.code == "execution_failed"
+
+
+@pytest.mark.asyncio
+async def test_driver_snapshot_uses_fixed_custom_js(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """开关开启时驱动应读取固定文件并只返回 JS 结果。"""
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_ENABLED",
+        True,
+    )
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CUSTOM_JS_DIR",
+        tmp_path,
+    )
+    (tmp_path / "custom_extractor.js").write_text(
+        "() => [{xpath: '/html/body/button', name: '关闭'}]",
+        encoding="utf-8",
+    )
+    driver = PlaywrightDriver(
+        engine="chromium",
+        headless=True,
+        timeout_ms=5000,
+    )
+    await driver.launch()
+    try:
+        await driver.page.set_content(
+            "<button>关闭</button><footer><a>首页</a></footer>"
+        )
+        snapshot = await driver.snapshot()
+        assert snapshot.extraction_mode == "custom_js"
+        assert len(snapshot.elements) == 1
+        assert snapshot.elements[0].xpath == "/html/body/button"
+        assert snapshot.elements[0].name == "关闭"
+    finally:
+        await driver.close()

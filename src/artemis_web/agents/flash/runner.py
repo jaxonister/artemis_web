@@ -63,7 +63,7 @@ from artemis_web.llm.schemas import (
 )
 from artemis_web.memory.transcript import StepRecord, Transcript
 from artemis_web.perception.extractor import is_interactive_element
-from artemis_web.perception.filter import FilterValidationError
+from artemis_web.perception.custom_js import CustomJsError
 from artemis_web.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -185,7 +185,7 @@ class FlashRunner:
             step_started_at = time.time()
             try:
                 snapshot = await self.driver.snapshot(screenshot=True)
-            except FilterValidationError as error:
+            except CustomJsError as error:
                 detail = (
                     f"{error.code}: {error.detail}"
                     if error.detail
@@ -195,7 +195,7 @@ class FlashRunner:
                     status=TaskStatus.FAILED,
                     summary=f"过滤器失败：{detail}",
                     steps=step_index - 1,
-                    error=ErrorType.FILTER_JS_ERROR.value,
+                    error=ErrorType.CUSTOM_JS_ERROR.value,
                 )
             images = await self._build_vision_images(
                 snapshot=snapshot,
@@ -1142,7 +1142,7 @@ class FlashRunner:
         """提取可写入 trace 的感知元数据。"""
         return {
             "extraction_mode": snapshot.extraction_mode,
-            "filter_js_sha256": snapshot.filter_js_sha256,
+            "custom_js_sha256": snapshot.custom_js_sha256,
             "extracted_count": snapshot.extracted_count,
             "dropped_count": snapshot.dropped_count,
             "dropped_refs": snapshot.dropped_refs,

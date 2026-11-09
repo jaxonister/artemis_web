@@ -17,7 +17,7 @@ class ErrorType(str, Enum):
     STALE_REF = "stale_ref"
     TIMEOUT = "timeout"
     NAVIGATION_ERROR = "navigation_error"
-    FILTER_JS_ERROR = "filter_js_error"
+    CUSTOM_JS_ERROR = "custom_js_error"
     LLM_ERROR = "llm_error"
     UNKNOWN = "unknown"
 

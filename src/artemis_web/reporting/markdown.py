@@ -26,7 +26,7 @@ def _environment_lines(report: ReportModel) -> list[str]:
         f"（{'无头' if environment.get('headless') else '有头'}）",
         f"- 起始 URL：{environment.get('start_url') or '—'}",
         f"- 提取模式：{environment.get('extraction_mode') or '—'}",
-        f"- 过滤 JS 哈希：{environment.get('filter_js_sha256') or '—'}",
+        f"- 自定义 JS 哈希：{environment.get('custom_js_sha256') or '—'}",
         f"- 提取/丢弃元素：{environment.get('extracted_count', 0)}"
         f" / {environment.get('dropped_count', 0)}",
         f"- settle 超时：{environment.get('settle_timeout')}",
