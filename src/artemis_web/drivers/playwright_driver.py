@@ -2,7 +2,6 @@
 
 import asyncio
 import base64
-import hashlib
 import json
 import time
 import uuid
@@ -51,7 +50,6 @@ from artemis_web.perception.custom_js import (
 )
 from artemis_web.perception.extractor import (
     DomExtractor,
-    assign_refs,
     is_interactive_element,
 )
 from artemis_web.perception.locators import LocatorResolver, ResolvedLocator
@@ -106,7 +104,6 @@ class PlaywrightDriver(BaseWebDriver):
         self._is_tracing = False
         self._ref_counter = 0
         self._last_resolution_strategy: str | None = None
-        self._last_snapshot_signature: str | None = None
         self._last_refs: list[ElementDescriptor] = []
         self._dialog_messages: list[str] = []
         self._alert_extractor = AlertExtractor()
@@ -365,41 +362,30 @@ class PlaywrightDriver(BaseWebDriver):
                 or text_count >= cap_text
             )
 
-        signature_payload = [
-            (
-                element.css_path,
-                element.xpath,
-                element.role,
-                element.name,
-                element.tag,
+        # 逐元素复用 ref：同一个元素在多次快照间保持同一编号，页面局部的
+        # 轮播/广告变化不会让整批 ref 重新分配。身份包含定位与语义特征，
+        # 元素内容变了就分配新 ref，避免用旧 ref 误点新元素。
+        previous_refs: dict[tuple, str] = {}
+        for previous in self._last_refs:
+            previous_refs.setdefault(
+                self._element_identity(previous),
+                previous.ref,
             )
-            for element in filtered_elements
-        ]
-        snapshot_signature = hashlib.sha256(
-            json.dumps(
-                signature_payload,
-                ensure_ascii=False,
-            ).encode("utf-8")
-        ).hexdigest()
-
-        if (
-            snapshot_signature == self._last_snapshot_signature
-            and len(self._last_refs) == len(filtered_elements)
-        ):
-            elements = [
-                element.model_copy(
-                    update={"ref": self._last_refs[index].ref}
-                )
-                for index, element in enumerate(filtered_elements)
-            ]
-        else:
-            elements = assign_refs(
-                filtered_elements,
-                start=self._ref_counter + 1,
+        next_ref = self._ref_counter + 1
+        elements: list[ElementDescriptor] = []
+        for element in filtered_elements:
+            reused_ref = previous_refs.pop(
+                self._element_identity(element),
+                None,
             )
-            self._ref_counter += len(elements)
-            self._last_snapshot_signature = snapshot_signature
-            self._last_refs = elements
+            if reused_ref is None:
+                reused_ref = f"e{next_ref}"
+                next_ref += 1
+            elements.append(
+                element.model_copy(update={"ref": reused_ref})
+            )
+        self._ref_counter = next_ref - 1
+        self._last_refs = elements
 
         title = await page.title()
         screenshot_base64 = ""
@@ -428,6 +414,26 @@ class PlaywrightDriver(BaseWebDriver):
             truncated_by_cap=truncated_by_cap,
             cap_interactive=cap_interactive,
             cap_text=cap_text,
+        )
+
+    @staticmethod
+    def _element_identity(element: ElementDescriptor) -> tuple:
+        """返回元素跨快照的身份键，用于复用 ref。
+
+        身份包含标签、唯一定位、角色与名称：定位保证指向同一节点，
+        角色/名称保证节点内容没被换掉（例如轮播切换后同一位置换了一个
+        不同文本的链接），内容变化时身份不同、分配新 ref。
+
+        :param element: 元素描述符。
+        :return: 可哈希的身份元组。
+        """
+        locator = element.xpath or element.css_path
+        return (
+            element.tag,
+            locator,
+            element.role,
+            element.name,
+            element.frame_index,
         )
 
     async def _resolve(

@@ -332,7 +332,20 @@ class FlashRunner:
                     steps=step_index,
                 )
 
-            action_key = self._action_key(action)
+            # 目标元素用稳定身份参与动作键：ref 会随快照变化，
+            # 同一个元素即使换了编号也应视为“同一个动作”。
+            # 旧 ref 不在当前快照时这里不报错，交给动作执行阶段返回 stale_ref。
+            try:
+                target_element = self._element_for(
+                    snapshot=snapshot,
+                    ref=getattr(action, "ref", None),
+                )
+            except ActionError:
+                target_element = None
+            action_key = self._action_key(
+                action=action,
+                target_element=target_element,
+            )
             if action_key == repeated_key and action_key[1] is not None:
                 repeated_count += 1
             else:
@@ -355,14 +368,8 @@ class FlashRunner:
             before_url = snapshot.url
             target: dict = {}
             try:
-                ref = getattr(action, "ref", None)
-                if ref:
-                    target_element = self._element_for(
-                        snapshot=snapshot,
-                        ref=ref,
-                    )
-                    if target_element is not None:
-                        target = target_element.model_dump()
+                if target_element is not None:
+                    target = target_element.model_dump()
                 result_message = await self._execute(
                     action=action,
                     snapshot=snapshot,
@@ -434,7 +441,7 @@ class FlashRunner:
                 tuple(
                     sorted(alert.text for alert in step_alerts)
                 ),
-                self._action_key(action),
+                action_key,
             )
             if progress_key == self._progress_key:
                 self._progress_count += 1
@@ -546,17 +553,45 @@ class FlashRunner:
         return None
 
     @staticmethod
-    def _action_key(action: Action) -> tuple:
+    def _action_key(
+        *,
+        action: Action,
+        target_element: ElementDescriptor | None,
+    ) -> tuple:
+        """生成动作键，用于重复动作与无进展判定。
+
+        :param action: 当前动作。
+        :param target_element: 动作指向的元素；没有目标时为 ``None``。
+        :return: 可比较的元组，索引 1 为目标身份（无目标为 ``None``）。
+        """
         data = action.model_dump()
         return (
             data.get("action"),
-            data.get("ref"),
+            FlashRunner._target_identity(target_element),
             data.get("text"),
             data.get("value"),
             data.get("url"),
             data.get("key"),
             data.get("kind"),
             data.get("attribute"),
+        )
+
+    @staticmethod
+    def _target_identity(
+        element: ElementDescriptor | None,
+    ) -> tuple | None:
+        """返回元素跨快照稳定的身份，不包含会漂移的 ref。
+
+        :param element: 元素描述符。
+        :return: 身份元组；没有元素时为 ``None``。
+        """
+        if element is None:
+            return None
+        return (
+            element.role,
+            element.name,
+            element.tag,
+            element.xpath or element.css_path,
         )
 
     @staticmethod
