@@ -1,5 +1,65 @@
 from playwright.sync_api import BrowserContext, Page, expect
 
+_ALERT_JS = r"""
+() => {
+  const selector = '[role="alert"],[aria-live],.alert,'
+    + '[class*="alert"],[class*="toast"],[class*="notice"],'
+    + '[class*="error"]';
+  const noisePattern = /(^|[-_])(footer|header|nav|navbar|breadcrumb|sidebar|menu|topbar|toolbar)([-_]|$)/i;
+  const visible = (element) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const isNoise = (element) => {
+    if (element.closest('a, header, footer, nav, aside')) return true;
+    let current = element.parentElement;
+    while (current && current !== document.body) {
+      const marker = `${current.id || ''} ${current.className || ''}`;
+      if (noisePattern.test(marker)) return true;
+      current = current.parentElement;
+    }
+    return false;
+  };
+  return Array.from(document.querySelectorAll(selector))
+    .filter((element) => visible(element) && !isNoise(element))
+    .map((element) => {
+      const className = String(element.className || '').toLowerCase();
+      let level = 'info';
+      if (className.includes('error')) level = 'error';
+      else if (className.includes('warn')) level = 'warning';
+      else if (className.includes('success')) level = 'success';
+      const text = ((element.innerText || element.textContent) || '')
+        .replace(/\s+/g, ' ').trim();
+      return {text, level};
+    })
+    .filter((item) => item.text);
+}
+"""
+
+
+def _alerts(page: Page) -> list[dict]:
+    """提取当前页面可见提示（文本与级别）。"""
+    return page.evaluate(_ALERT_JS)
+
+
+def _is_checked(locator) -> bool:
+    """读取原生或自绘控件的选中状态。"""
+    aria = locator.get_attribute("aria-checked")
+    if aria is not None:
+        return aria == "true"
+    if (locator.get_attribute("type") or "").lower() in {
+        "checkbox",
+        "radio",
+    }:
+        return locator.is_checked()
+    classes = (locator.get_attribute("class") or "").lower()
+    return any(
+        token in classes
+        for token in ("checked", "selected", "active", "is-agree")
+    )
+
 
 def {{ test_name }}(page: Page, context: BrowserContext) -> None:
     """{{ docstring }}"""

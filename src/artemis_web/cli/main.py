@@ -71,7 +71,11 @@ def _create_llm() -> LLMClient:
 def run(
     goal: str = typer.Argument(..., help="自然语言任务目标（包含目标 URL）"),
     headed: bool = typer.Option(False, "--headed", help="使用有头浏览器"),
-    max_steps: int | None = typer.Option(None, "--max-steps", help="最大步数"),
+    max_steps: int | None = typer.Option(
+        None,
+        "--max-steps",
+        help="最大步数；0 或省略表示不限制",
+    ),
     takeover: bool = typer.Option(
         False,
         "--takeover",

@@ -42,7 +42,8 @@ LIVE_GOAL = """
 对当前详情页面进行截图留存；
 终止本次测试流程。
 """
-LIVE_MAX_STEPS = 20
+# 0 表示不限制步数，任务执行到 finish 或触发超时/无进展保护
+LIVE_MAX_STEPS = 0
 
 
 def test_ceshiren_homepage_task() -> None:

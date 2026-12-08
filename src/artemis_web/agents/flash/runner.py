@@ -161,7 +161,10 @@ class FlashRunner:
         self._last_error_type: str | None = None
 
     async def run(self, goal: str) -> RunResult:
-        """执行任务直到结束、失败或达到限制。
+        """执行任务直到结束或触发保护。
+
+        ``max_steps <= 0`` 表示不限制步数，任务会一直执行到
+        ``finish``、超时、无进展或重复动作保护触发。
 
         :param goal: 自然语言任务目标（包含目标网址）。
         :return: 执行结果。
@@ -173,7 +176,16 @@ class FlashRunner:
         repeated_key: tuple | None = None
         repeated_count = 0
 
-        for step_index in range(1, self.max_steps + 1):
+        step_index = 0
+        while True:
+            step_index += 1
+            if self.max_steps > 0 and step_index > self.max_steps:
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary=f"达到最大步数 {self.max_steps}",
+                    steps=self.max_steps,
+                    error="max_steps",
+                )
             if time.monotonic() - started_at > self.task_timeout_seconds:
                 return self._result(
                     status=TaskStatus.FAILED,
@@ -461,13 +473,6 @@ class FlashRunner:
                     steps=step_index,
                     error="no_progress",
                 )
-
-        return self._result(
-            status=TaskStatus.FAILED,
-            summary=f"达到最大步数 {self.max_steps}",
-            steps=self.max_steps,
-            error="max_steps",
-        )
 
     async def _build_vision_images(
         self,

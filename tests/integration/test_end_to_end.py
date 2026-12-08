@@ -56,9 +56,18 @@ async def test_end_to_end_run_trace_report_and_codegen(
         test_name="test_login",
     ).generate()
     assert "def test_login(page: Page, context: BrowserContext) -> None:" in code
-    assert "page.get_by_role('textbox', name='用户名').fill('admin')" in code
-    assert "page.get_by_role('textbox', name='密码').fill('123456')" in code
-    assert "page.get_by_role('button', name='登录').click()" in code
+    assert (
+        "page.get_by_role('textbox', name='用户名', exact=True)"
+        ".fill('admin')" in code
+    )
+    assert (
+        "page.get_by_role('textbox', name='密码', exact=True)"
+        ".fill('123456')" in code
+    )
+    assert (
+        "page.get_by_role('button', name='登录', exact=True)"
+        ".click()" in code
+    )
     assert "assert 'welcome' in page.url" in code
 
     generated_path = write_test_file(

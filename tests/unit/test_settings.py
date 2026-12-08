@@ -11,7 +11,7 @@ def test_settings_defaults(monkeypatch) -> None:
     assert settings.OPENAI_MODEL == "gpt-4o-mini"
     assert settings.BROWSER_ENGINE == "chromium"
     assert settings.BROWSER_HEADLESS is True
-    assert settings.TASK_MAX_STEPS == 30
+    assert settings.TASK_MAX_STEPS == 0
     assert settings.ARTEMIS_WEB_CUSTOM_JS_ENABLED is False
     assert settings.ARTEMIS_WEB_CUSTOM_JS_DIR == (
         PROJECT_ROOT / "filters"

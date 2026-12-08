@@ -2,7 +2,10 @@
 
 开启后固定读取 filters/custom_extractor.js：
 - JS 先执行，返回要保留的元素数组
-- 返回空数组直接失败
+- 真实页面返回空数组时先等待页面就绪并重试，仍为空才失败
+- ``about:`` 初始页返回空数组视为正常
+- 返回结构非法或 JS 异常直接失败
+- 单个元素定位不唯一或不可见时丢弃并记录日志，不终止任务
 - 内置逻辑只负责补全 locator、role/name/bbox 等字段
 """
 
@@ -12,8 +15,16 @@ from typing import Any
 
 from playwright.async_api import Locator, Page
 
-from artemis_web.config.constants import DEFAULT_CUSTOM_JS_TIMEOUT_SECONDS
+from artemis_web.config.constants import (
+    DEFAULT_CUSTOM_JS_EMPTY_RETRY_INTERVAL_MS,
+    DEFAULT_CUSTOM_JS_EMPTY_RETRY_TIMES,
+    DEFAULT_CUSTOM_JS_TIMEOUT_SECONDS,
+    DEFAULT_PAGE_READY_TIMEOUT_MS,
+)
 from artemis_web.drivers.types import BBox, ElementDescriptor
+from artemis_web.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class CustomJsError(Exception):
@@ -37,9 +48,17 @@ class CustomJsExtractor:
         *,
         js_source: str,
         timeout_seconds: float = DEFAULT_CUSTOM_JS_TIMEOUT_SECONDS,
+        empty_retry_times: int = DEFAULT_CUSTOM_JS_EMPTY_RETRY_TIMES,
+        empty_retry_interval_ms: int = (
+            DEFAULT_CUSTOM_JS_EMPTY_RETRY_INTERVAL_MS
+        ),
+        ready_timeout_ms: int = DEFAULT_PAGE_READY_TIMEOUT_MS,
     ) -> None:
         self._js_source = js_source
         self._timeout_seconds = timeout_seconds
+        self._empty_retry_times = max(0, empty_retry_times)
+        self._empty_retry_interval_ms = max(0, empty_retry_interval_ms)
+        self._ready_timeout_ms = ready_timeout_ms
         self.sha256 = hashlib.sha256(
             js_source.encode("utf-8")
         ).hexdigest()
@@ -51,22 +70,7 @@ class CustomJsExtractor:
         :return: 元素描述符列表（ref 尚未分配）。
         :raises CustomJsError: 返回值不合法或元素不可用时。
         """
-        try:
-            raw_result: Any = await asyncio.wait_for(
-                page.evaluate(self._js_source),
-                timeout=self._timeout_seconds,
-            )
-        except asyncio.TimeoutError as error:
-            raise CustomJsError(
-                code="execution_failed",
-                detail=f"执行超过 {self._timeout_seconds}s",
-            ) from error
-        except Exception as error:  # noqa: BLE001
-            raise CustomJsError(
-                code="execution_failed",
-                detail=str(error),
-            ) from error
-
+        raw_result: Any = await self._evaluate(page)
         if not isinstance(raw_result, list):
             raise CustomJsError(
                 code="return_not_array",
@@ -74,15 +78,22 @@ class CustomJsExtractor:
             )
         if not raw_result:
             # 任务初始页是 about:blank，此时没有元素是正常状态，
-            # 应让模型先执行 navigate；真实页面返回空才视为失败。
-            if page.url == "about:blank" or page.url.startswith(
-                "about:"
-            ):
+            # 应让模型先执行 navigate。
+            if self._is_blank_page(page):
                 return []
-            raise CustomJsError(
-                code="empty_result",
-                detail="自定义 JS 返回空数组",
-            )
+            # 重定向/SPA 渲染期间页面可能瞬时为空，先等待就绪并重试；
+            # 重试后仍为空才视为真实失败。
+            raw_result = await self._retry_empty(page)
+            if not isinstance(raw_result, list):
+                raise CustomJsError(
+                    code="return_not_array",
+                    detail=f"实际类型：{type(raw_result).__name__}",
+                )
+            if not raw_result:
+                raise CustomJsError(
+                    code="empty_result",
+                    detail="自定义 JS 返回空数组",
+                )
 
         elements: list[ElementDescriptor] = []
         for index, item in enumerate(raw_result):
@@ -102,29 +113,39 @@ class CustomJsExtractor:
             try:
                 count = await locator.count()
             except Exception as error:  # noqa: BLE001
-                raise CustomJsError(
-                    code="new_element_not_found",
-                    detail=f"下标 {index} 定位失败：{error}",
-                ) from error
-            if count != 1:
-                raise CustomJsError(
-                    code="new_element_not_found",
-                    detail=(
-                        f"下标 {index} 命中 {count} 个元素，必须唯一"
-                    ),
+                logger.warning(
+                    "自定义 JS 元素定位失败，已跳过：index={}, error={}",
+                    index,
+                    error,
                 )
+                continue
+            if count != 1:
+                logger.warning(
+                    "自定义 JS 元素定位不唯一，已跳过："
+                    "index={}, count={}, xpath={}",
+                    index,
+                    count,
+                    item.get("xpath") or item.get("selector"),
+                )
+                continue
             try:
                 is_visible = await locator.is_visible()
             except Exception as error:  # noqa: BLE001
-                raise CustomJsError(
-                    code="new_element_not_visible",
-                    detail=f"下标 {index} 可见性检查失败：{error}",
-                ) from error
-            if not is_visible:
-                raise CustomJsError(
-                    code="new_element_not_visible",
-                    detail=f"下标 {index} 元素不可见",
+                logger.warning(
+                    "自定义 JS 元素可见性检查失败，已跳过："
+                    "index={}, error={}",
+                    index,
+                    error,
                 )
+                continue
+            if not is_visible:
+                # 广告/浮层动画期间元素会瞬时不可见，不能因此终止整个任务。
+                logger.warning(
+                    "自定义 JS 元素不可见，已跳过：index={}, xpath={}",
+                    index,
+                    item.get("xpath") or item.get("selector"),
+                )
+                continue
             elements.append(
                 await self._describe(
                     locator=locator,
@@ -133,6 +154,62 @@ class CustomJsExtractor:
                 )
             )
         return elements
+
+    async def _evaluate(self, page: Page) -> Any:
+        """执行自定义 JS，并把执行异常转换为 CustomJsError。"""
+        try:
+            return await asyncio.wait_for(
+                page.evaluate(self._js_source),
+                timeout=self._timeout_seconds,
+            )
+        except asyncio.TimeoutError as error:
+            raise CustomJsError(
+                code="execution_failed",
+                detail=f"执行超过 {self._timeout_seconds}s",
+            ) from error
+        except CustomJsError:
+            raise
+        except Exception as error:  # noqa: BLE001
+            raise CustomJsError(
+                code="execution_failed",
+                detail=str(error),
+            ) from error
+
+    async def _retry_empty(self, page: Page) -> Any:
+        """页面瞬时为空时等待就绪并重试执行。
+
+        :param page: Playwright 页面对象。
+        :return: 最后一次执行结果。
+        """
+        raw_result: Any = []
+        for attempt in range(self._empty_retry_times):
+            await self._wait_until_ready(page)
+            await asyncio.sleep(self._empty_retry_interval_ms / 1000)
+            raw_result = await self._evaluate(page)
+            if not isinstance(raw_result, list) or raw_result:
+                return raw_result
+            logger.debug(
+                "自定义 JS 返回空数组，重试 {}/{}：url={}",
+                attempt + 1,
+                self._empty_retry_times,
+                page.url,
+            )
+        return raw_result
+
+    async def _wait_until_ready(self, page: Page) -> None:
+        """等待页面离开 loading 状态，超时后继续重试。"""
+        try:
+            await page.wait_for_function(
+                "document.readyState !== 'loading'",
+                timeout=self._ready_timeout_ms,
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.debug("等待页面就绪超时，继续重试：{}", error)
+
+    @staticmethod
+    def _is_blank_page(page: Page) -> bool:
+        """判断是否为 ``about:`` 初始页。"""
+        return page.url == "about:blank" or page.url.startswith("about:")
 
     def _locator_for(
         self,

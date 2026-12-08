@@ -79,8 +79,12 @@ class TestCodeGenerator:
         target = step.get("target") or {}
         targets = step.get("targets") or []
         action_name = action.get("action", "")
+        strategy = str(step.get("strategy") or "")
 
-        if step.get("strategy") == "coordinate" and target.get("bbox"):
+        def code(element: dict) -> str:
+            return locator_to_code(element, strategy=strategy)
+
+        if strategy == "coordinate" and target.get("bbox"):
             bbox = target["bbox"]
             x = bbox["x"] + bbox["width"] / 2
             y = bbox["y"] + bbox["height"] / 2
@@ -93,18 +97,18 @@ class TestCodeGenerator:
             return [f"page.goto({action.get('url', '')!r})"]
 
         if action_name == "click":
-            return [f"{locator_to_code(target)}.click()"]
+            return [f"{code(target)}.click()"]
 
         if action_name == "fill":
             lines = [
-                f"{locator_to_code(target)}.fill({action.get('text', '')!r})"
+                f"{code(target)}.fill({action.get('text', '')!r})"
             ]
             if action.get("submit"):
-                lines.append(f"{locator_to_code(target)}.press('Enter')")
+                lines.append(f"{code(target)}.press('Enter')")
             return lines
 
         if action_name == "type":
-            locator = locator_to_code(target)
+            locator = code(target)
             lines = [f"{locator}.click()"]
             if action.get("clear_first", True):
                 lines.append(f"{locator}.fill('')")
@@ -116,17 +120,17 @@ class TestCodeGenerator:
             return lines
 
         if action_name == "clear":
-            return [f"{locator_to_code(target)}.fill('')"]
+            return [f"{code(target)}.fill('')"]
 
         if action_name == "focus":
-            return [f"{locator_to_code(target)}.focus()"]
+            return [f"{code(target)}.focus()"]
 
         if action_name == "focus_and_clear":
-            locator = locator_to_code(target)
+            locator = code(target)
             return [f"{locator}.focus()", f"{locator}.fill('')"]
 
         if action_name == "erase":
-            locator = locator_to_code(target)
+            locator = code(target)
             lines = [f"{locator}.focus()"]
             for _ in range(max(1, int(action.get("chars", 1)))):
                 lines.append("page.keyboard.press('Backspace')")
@@ -134,7 +138,7 @@ class TestCodeGenerator:
 
         if action_name == "upload":
             return [
-                f"{locator_to_code(target)}.set_input_files("
+                f"{code(target)}.set_input_files("
                 f"{action.get('files', [])!r})"
             ]
 
@@ -146,35 +150,44 @@ class TestCodeGenerator:
                 option = f"index={int(action.get('index', 0))}"
             else:
                 option = f"value={action.get('value', '')!r}"
-            return [f"{locator_to_code(target)}.select_option({option})"]
+            return [f"{code(target)}.select_option({option})"]
 
         if action_name == "check":
             checked = bool(action.get("checked"))
-            return [f"{locator_to_code(target)}.set_checked({checked})"]
+            if self._is_native_checkbox(target):
+                return [f"{code(target)}.set_checked({checked})"]
+            locator = code(target)
+            if checked:
+                return [
+                    f"if not _is_checked({locator}):",
+                    f"    {locator}.click()",
+                ]
+            return [
+                f"if _is_checked({locator}):",
+                f"    {locator}.click()",
+            ]
 
         if action_name == "hover":
-            return [f"{locator_to_code(target)}.hover()"]
+            return [f"{code(target)}.hover()"]
 
         if action_name == "long_press":
             return [
-                f"{locator_to_code(target)}.click("
+                f"{code(target)}.click("
                 f"delay={int(action.get('duration_ms', 800))})"
             ]
 
         if action_name == "double_click":
-            return [f"{locator_to_code(target)}.dblclick()"]
+            return [f"{code(target)}.dblclick()"]
 
         if action_name == "right_click":
-            return [f"{locator_to_code(target)}.click(button='right')"]
+            return [f"{code(target)}.click(button='right')"]
 
         if action_name == "drag":
             if len(targets) >= 2:
-                source = locator_to_code(targets[0])
-                destination = locator_to_code(targets[1])
-            else:
-                source = locator_to_code(target)
-                destination = locator_to_code(action.get("to") or {})
-            return [f"{source}.drag_to({destination})"]
+                source = code(targets[0])
+                destination = code(targets[1])
+                return [f"{source}.drag_to({destination})"]
+            return ["# 拖拽缺少源/目标定位，需人工补充"]
 
         if action_name == "click_xy":
             x = float(action.get("x", 0))
@@ -196,18 +209,25 @@ class TestCodeGenerator:
                     else {}
                 )
                 sub_name = sub_step.get("action")
+                if sub_name in {"click", "fill", "type"}:
+                    try:
+                        sub_locator = code(sub_target)
+                    except ValueError:
+                        lines.append(
+                            f"# 子步骤 {sub_name} 缺少可用定位，"
+                            "需人工补充"
+                        )
+                        continue
                 if sub_name == "click":
-                    lines.append(
-                        f"{locator_to_code(sub_target)}.click()"
-                    )
+                    lines.append(f"{sub_locator}.click()")
                 elif sub_name == "fill":
                     lines.append(
-                        f"{locator_to_code(sub_target)}.fill("
+                        f"{sub_locator}.fill("
                         f"{sub_step.get('text', '')!r})"
                     )
                 elif sub_name == "type":
                     lines.append(
-                        f"{locator_to_code(sub_target)}.press_sequentially("
+                        f"{sub_locator}.press_sequentially("
                         f"{sub_step.get('text', '')!r})"
                     )
                 elif sub_name == "press_key":
@@ -219,11 +239,15 @@ class TestCodeGenerator:
         if action_name == "press_key":
             key = action.get("key", "")
             if action.get("ref"):
-                return [f"{locator_to_code(target)}.press({key!r})"]
+                return [f"{code(target)}.press({key!r})"]
             return [f"page.keyboard.press({key!r})"]
 
         if action_name == "scroll":
-            return self._scroll_lines(action=action, target=target)
+            return self._scroll_lines(
+                action=action,
+                target=target,
+                strategy=strategy,
+            )
 
         if action_name == "history":
             if action.get("direction") == "back":
@@ -237,10 +261,18 @@ class TestCodeGenerator:
             return self._tab_lines(action=action)
 
         if action_name == "wait":
-            return self._wait_lines(action=action, target=target)
+            return self._wait_lines(
+                action=action,
+                target=target,
+                strategy=strategy,
+            )
 
         if action_name == "read":
-            return self._read_lines(action=action, target=target)
+            return self._read_lines(
+                action=action,
+                target=target,
+                strategy=strategy,
+            )
 
         if action_name == "screenshot":
             name = action.get("name") or "screenshot"
@@ -256,7 +288,11 @@ class TestCodeGenerator:
             ]
 
         if action_name == "assert":
-            return self._assertion_lines(action=action, target=target)
+            return self._assertion_lines(
+                action=action,
+                target=target,
+                strategy=strategy,
+            )
 
         if action_name == "finish":
             summary = str(action.get("summary", "")).replace("\n", " ")
@@ -313,7 +349,19 @@ class TestCodeGenerator:
         ]
 
     @staticmethod
-    def _scroll_lines(*, action: dict, target: dict) -> list[str]:
+    def _is_native_checkbox(target: dict) -> bool:
+        """判断 trace 中的目标是否为原生复选框/单选框。"""
+        tag = str(target.get("tag") or "").lower()
+        type_value = str(target.get("type") or "").lower()
+        return tag == "input" and type_value in {"checkbox", "radio"}
+
+    @staticmethod
+    def _scroll_lines(
+        *,
+        action: dict,
+        target: dict,
+        strategy: str,
+    ) -> list[str]:
         to = action.get("to")
         if to == "top":
             return ["page.evaluate('window.scrollTo(0, 0)')"]
@@ -323,13 +371,10 @@ class TestCodeGenerator:
                 "'window.scrollTo(0, document.body.scrollHeight)')"
             ]
         if action.get("ref"):
-            locator = locator_to_code(target)
+            locator = locator_to_code(target, strategy=strategy)
             delta_x = int(action.get("delta_x", 0))
             delta_y = int(action.get("delta_y", 0))
-            direction = action.get("direction", "down")
             if delta_x == 0 and delta_y == 0:
-                if to == "element":
-                    return [f"{locator}.scroll_into_view_if_needed()"]
                 return [f"{locator}.scroll_into_view_if_needed()"]
             return [
                 f"{locator}.evaluate("
@@ -369,7 +414,12 @@ class TestCodeGenerator:
         return ["# 标签页列表：按需遍历 context.pages"]
 
     @staticmethod
-    def _wait_lines(*, action: dict, target: dict) -> list[str]:
+    def _wait_lines(
+        *,
+        action: dict,
+        target: dict,
+        strategy: str,
+    ) -> list[str]:
         kind = action.get("kind", "seconds")
         if kind == "seconds":
             milliseconds = int(float(action.get("seconds", 1.0)) * 1000)
@@ -385,19 +435,32 @@ class TestCodeGenerator:
                 f"expect(page.get_by_text("
                 f"{action.get('value', '')!r})).to_be_visible()"
             ]
-        locator = locator_to_code(target)
+        try:
+            locator = locator_to_code(target, strategy=strategy)
+        except ValueError:
+            return ["# 等待元素缺少可用定位，需人工补充"]
         if kind == "element_visible":
             return [f"expect({locator}).to_be_visible()"]
         return [f"expect({locator}).to_be_hidden()"]
 
     @staticmethod
-    def _read_lines(*, action: dict, target: dict) -> list[str]:
+    def _read_lines(
+        *,
+        action: dict,
+        target: dict,
+        strategy: str,
+    ) -> list[str]:
         kind = action.get("kind", "text")
         if kind == "title":
             return ["title = page.title()"]
         if kind == "url":
             return ["url = page.url"]
-        locator = locator_to_code(target)
+        if kind == "alerts":
+            return ["alerts = _alerts(page)"]
+        try:
+            locator = locator_to_code(target, strategy=strategy)
+        except ValueError:
+            return ["# 读取目标缺少可用定位，需人工补充"]
         if kind == "text":
             return [f"text = {locator}.inner_text()"]
         if kind == "value":
@@ -412,9 +475,23 @@ class TestCodeGenerator:
         return ["# 未识别的读取类型"]
 
     @staticmethod
-    def _assertion_lines(*, action: dict, target: dict) -> list[str]:
+    def _assertion_lines(
+        *,
+        action: dict,
+        target: dict,
+        strategy: str,
+    ) -> list[str]:
         kind = action.get("kind", "")
         value = action.get("value", "")
+        locator = ""
+        if action.get("ref"):
+            try:
+                locator = locator_to_code(
+                    target,
+                    strategy=strategy,
+                )
+            except ValueError:
+                locator = ""
         if kind == "url_contains":
             return [f"assert {value!r} in page.url"]
         if kind == "url_equals":
@@ -422,45 +499,73 @@ class TestCodeGenerator:
         if kind == "title_contains":
             return [f"assert {value!r} in page.title()"]
         if kind == "text_contains":
-            if action.get("ref"):
-                return [
-                    f"expect({locator_to_code(target)}).to_contain_text("
-                    f"{value!r})"
-                ]
+            if locator:
+                return [f"expect({locator}).to_contain_text({value!r})"]
             return [
                 f"expect(page.locator('body')).to_contain_text({value!r})"
             ]
         if kind == "text_equals":
-            return [
-                f"expect({locator_to_code(target)}).to_have_text({value!r})"
-            ]
+            if not locator:
+                return ["# 断言 text_equals 缺少可用定位，需人工补充"]
+            return [f"expect({locator}).to_have_text({value!r})"]
         if kind == "value_equals":
-            return [
-                f"expect({locator_to_code(target)}).to_have_value({value!r})"
-            ]
+            if not locator:
+                return ["# 断言 value_equals 缺少可用定位，需人工补充"]
+            return [f"expect({locator}).to_have_value({value!r})"]
         if kind == "checked":
-            locator = locator_to_code(target)
+            if not locator:
+                return ["# 断言 checked 缺少可用定位，需人工补充"]
             if action.get("checked"):
-                return [f"expect({locator}).to_be_checked()"]
-            return [f"expect({locator}).not_to_be_checked()"]
+                return [f"assert _is_checked({locator})"]
+            return [f"assert not _is_checked({locator})"]
         if kind == "enabled":
-            return [f"expect({locator_to_code(target)}).to_be_enabled()"]
+            if not locator:
+                return ["# 断言 enabled 缺少可用定位，需人工补充"]
+            return [f"expect({locator}).to_be_enabled()"]
         if kind == "visible":
-            return [
-                f"expect({locator_to_code(target)}).to_be_visible()"
-            ]
+            if not locator:
+                return ["# 断言 visible 缺少可用定位，需人工补充"]
+            return [f"expect({locator}).to_be_visible()"]
         if kind == "hidden":
-            return [f"expect({locator_to_code(target)}).to_be_hidden()"]
+            if not locator:
+                return ["# 断言 hidden 缺少可用定位，需人工补充"]
+            return [f"expect({locator}).to_be_hidden()"]
         if kind == "attribute_equals":
+            if not locator:
+                return [
+                    "# 断言 attribute_equals 缺少可用定位，需人工补充"
+                ]
             return [
-                f"expect({locator_to_code(target)}).to_have_attribute("
+                f"expect({locator}).to_have_attribute("
                 f"{action.get('attribute', '')!r}, {value!r})"
+            ]
+        if kind == "alert_contains":
+            return [
+                f"assert any({value!r} in alert['text']"
+                " for alert in _alerts(page))"
+            ]
+        if kind == "alert_absent":
+            return [
+                f"assert not any({value!r} in alert['text']"
+                " for alert in _alerts(page))"
+            ]
+        if kind == "no_error_alert":
+            return [
+                "assert not any(alert['level'] == 'error'"
+                " for alert in _alerts(page))"
+            ]
+        if kind == "page_text_contains":
+            return [
+                f"expect(page.locator('body')).to_contain_text({value!r})"
+            ]
+        if kind == "page_text_not_contains":
+            return [
+                "expect(page.locator('body')).not_to_contain_text("
+                f"{value!r})"
             ]
         if kind == "count":
             expected = action.get("expected", 0)
-            try:
-                locator = locator_to_code(target)
-            except ValueError:
+            if not locator:
                 return [
                     f"# 断言：元素总数应为 {expected}"
                     "（运行时统计，需人工补充选择器）"

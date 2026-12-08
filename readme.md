@@ -5,15 +5,18 @@
 ## 功能介绍
 
 - 用自然语言下达 Web 任务，AI 自主观察页面、执行点击/输入/跳转并自检。
+- 默认不限制步数，任务执行到 `finish` 或触发总超时/无进展/重复动作保护；
+  需要调试时可显式设置步数上限。
 - 常规动作齐全：fill/type/clear/upload、click/double_click/right_click/long_press、
   click_sequence、hover/drag/swipe、select/check、navigate/history/reload/tabs、
   scroll、wait、read、assert、screenshot。
 - DOM/可访问性树优先的元素感知，截图兜底；交互元素优先、弹窗子树优先，
   交互/文本配额可配置。
 - 可选自定义 JS 提取器：开启后先执行 `filters/custom_extractor.js`，
-  由 JS 返回最终元素集合，内置逻辑只补全定位与字段；空结果直接失败。
-- 多级语义定位（test_id → role/name → label → placeholder → text → CSS），
-  多命中先用唯一 CSS 路径消歧；坐标兜底仅限 canvas。
+  由 JS 返回最终元素集合，内置逻辑只补全定位与字段；瞬时空页先等待就绪
+  并重试，仍为空/结构非法才失败；单个元素失效只丢弃该元素。
+- 多级语义定位（test_id → role/name → label → placeholder → text → CSS → XPath），
+  多命中先用唯一 CSS 路径或 XPath 消歧；坐标兜底仅限 canvas。
 - 页面提示/告警提取 + 提交后反馈等待；自动排除页头/页脚/导航与链接噪音，
   每帧按级别保留有限条数；支持 `read(alerts)`、
   `assert alert_contains` / `no_error_alert` 等页面级断言。
@@ -22,16 +25,18 @@
 - ref 按元素身份跨快照复用：轮播/广告变动不会让整批编号漂移；
   重复动作与无进展判定使用稳定目标身份，不会因 ref 变化而失效。
 - 自绘控件识别：无文本的复选框/单选框/开关按类名补名，输入框退回
-  placeholder 命名，模型能点中真正的控件。
+  placeholder 命名；`check` 对自绘控件回退为点击并读取选中状态。
 - 可选视觉模式（`off` / `always` / `on_demand`）：模型可看到当前截图，
   支持 `click_xy` 坐标兜底；默认关闭。
 - 每一步留下 trace（截图、DOM、动作、结果、定位策略、页面提示），支持回放。
 - 报告对齐 ARTEMIS：`notes/output.md`（Status/Evidence/Explanation/
   Verification Ledger/Test Summary/Environment/Artifacts）、增强版
   `report.md`、卡片时间线 `report.html`、机器可读 `report.json`。
-- 成功路径可生成 pytest + 同步 Playwright 测试代码。
+- 成功路径可生成 pytest + 同步 Playwright 测试代码：支持 iframe 前缀、
+  XPath 消歧、原生/自绘勾选、页面级断言与 `read(alerts)`。
 - 通过 MCP Server 接入 IDE，同时提供 CLI。
-- 遇到验证码/短信/扫码时暂停，等待人工接管后原地继续。
+- 遇到验证码/短信/扫码等需要人工处理的场景，模型可请求人工接管，
+  处理完成后原地继续。
 
 ## 文档
 

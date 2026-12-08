@@ -54,7 +54,7 @@ async def web_run_task(
     Args:
         goal: 自然语言任务目标（包含要访问的 URL）。
         headless: 是否无头；省略则使用配置默认值。
-        max_steps: 最大步数；省略则使用配置默认值。
+        max_steps: 最大步数；0 或省略表示不限制，执行到任务完成或触发保护。
         human_takeover: 是否允许人工接管（会强制有头浏览器）。
     """
     try:

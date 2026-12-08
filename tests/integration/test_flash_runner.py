@@ -55,6 +55,23 @@ async def test_flash_runner_stops_at_max_steps(driver, fake_llm) -> None:
 
 
 @pytest.mark.asyncio
+async def test_flash_runner_without_max_steps_uses_protection(
+    driver,
+    fake_llm,
+) -> None:
+    """max_steps=0 时不按步数截断，由无进展保护停止。"""
+    await driver.page.set_content(
+        '<div class="alert alert-error">固定提示</div>'
+    )
+    fake_llm.responses = [{"action": "read", "kind": "text"}] * 10
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=0)
+    result = await runner.run(goal="无进展")
+    assert result.status == TaskStatus.FAILED
+    assert result.error == "no_progress"
+    assert result.steps >= 3
+
+
+@pytest.mark.asyncio
 async def test_flash_runner_rejects_human_handoff_in_headless(
     driver,
     fake_llm,

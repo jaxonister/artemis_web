@@ -27,10 +27,11 @@ ARTEMIS_WEB_CUSTOM_JS_DIR=./filters
 
 JS 是一个函数，返回**最终要展示给模型的元素数组**：
 
-- 返回空数组 → 任务失败
+- 返回空数组 → 先等待页面就绪并重试，仍为空才任务失败（`about:` 初始页除外）
+- 返回非数组、元素不是对象、缺少定位、JS 异常 → 任务失败
 - 没返回的元素 → 视为被过滤掉
 - 返回的元素必须带可执行定位：`xpath` / `selector` / `css_path`
-- 定位必须唯一且可见
+- 单个元素定位不唯一或不可见 → 丢弃该元素并记录日志，其余元素继续
 - 可选字段：`tag`、`role`、`name`、`label`、`placeholder`、`text`、`test_id`、`href`、`value`、`checked`、`is_enabled`、`bbox`、`container`、`class_name`
 
 内置提取只负责补全这些字段与定位，不会再遍历整个页面。

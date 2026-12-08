@@ -1,5 +1,6 @@
 """测试代码生成单元测试。"""
 
+import ast
 import json
 from pathlib import Path
 
@@ -169,3 +170,173 @@ def test_write_test_file_refuses_overwrite(tmp_path: Path) -> None:
         pass
     else:
         raise AssertionError("应拒绝覆盖已存在文件")
+
+
+def test_locator_uses_frame_prefix() -> None:
+    """iframe 内元素应带 page.frames[n] 前缀。"""
+    code = locator_to_code(
+        {
+            "frame_index": 1,
+            "role": "button",
+            "name": "提交",
+            "test_id": "",
+        }
+    )
+    assert code == "page.frames[1].get_by_role('button', name='提交')"
+
+
+def test_locator_prefers_xpath_when_disambiguated() -> None:
+    """运行时靠 XPath 消歧的元素，生成代码应使用精确 XPath。"""
+    code = locator_to_code(
+        {
+            "role": "button",
+            "name": "一级建造师",
+            "xpath": "/html/body/div[2]/button[3]",
+        },
+        strategy="css_disambiguated",
+    )
+    assert code == "page.locator('xpath=/html/body/div[2]/button[3]')"
+
+
+def test_locator_replays_text_strategy() -> None:
+    """运行时命中 text 策略时，生成代码应直接使用文本定位。"""
+    code = locator_to_code(
+        {
+            "role": "button",
+            "name": "一级建造师",
+            "text": "一级建造师",
+        },
+        strategy="text",
+    )
+    assert code == "page.get_by_text('一级建造师')"
+
+
+def test_locator_replays_css_strategy() -> None:
+    """运行时命中 css 策略时，生成代码应直接使用 CSS 路径。"""
+    code = locator_to_code(
+        {
+            "role": "button",
+            "name": "登录",
+            "css_path": "#login-btn",
+        },
+        strategy="css",
+    )
+    assert code == "page.locator('#login-btn')"
+
+
+def test_generator_check_uses_click_for_custom_control(tmp_path: Path) -> None:
+    """自绘控件的 check 应生成 click 而不是 set_checked。"""
+    trace_dir = tmp_path / "task"
+    _write_trace(
+        trace_dir,
+        status={"task_id": "t", "goal": "g", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "check", "ref": "e1", "checked": True},
+                "target": {
+                    "role": "checkbox",
+                    "name": "复选框",
+                    "tag": "span",
+                    "xpath": "/html/body/div/span[1]",
+                },
+                "result": {"status": "ok"},
+                "before_url": "",
+                "after_url": "",
+            }
+        ],
+    )
+    code = TestCodeGenerator(
+        trace_dir=trace_dir,
+        test_name="test_x",
+    ).generate()
+    assert "_is_checked(" in code
+    assert ".click()" in code
+    assert "set_checked" not in code
+
+
+def test_generator_check_uses_set_checked_for_native(tmp_path: Path) -> None:
+    """原生复选框的 check 仍生成 set_checked。"""
+    trace_dir = tmp_path / "task"
+    _write_trace(
+        trace_dir,
+        status={"task_id": "t", "goal": "g", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "check", "ref": "e1", "checked": True},
+                "target": {
+                    "role": "checkbox",
+                    "name": "记住我",
+                    "tag": "input",
+                    "type": "checkbox",
+                    "xpath": "/html/body/input[1]",
+                },
+                "result": {"status": "ok"},
+                "before_url": "",
+                "after_url": "",
+            }
+        ],
+    )
+    code = TestCodeGenerator(
+        trace_dir=trace_dir,
+        test_name="test_x",
+    ).generate()
+    assert ".set_checked(True)" in code
+
+
+def test_generator_page_level_assertions(tmp_path: Path) -> None:
+    """页面级断言与 read(alerts) 应生成可执行代码。"""
+    trace_dir = tmp_path / "task"
+    _write_trace(
+        trace_dir,
+        status={"task_id": "t", "goal": "g", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "read", "kind": "alerts"},
+                "target": {},
+                "result": {"status": "ok"},
+            },
+            {
+                "index": 2,
+                "action": {
+                    "action": "assert",
+                    "kind": "alert_contains",
+                    "value": "登录成功",
+                },
+                "target": {},
+                "result": {"status": "ok"},
+            },
+            {
+                "index": 3,
+                "action": {
+                    "action": "assert",
+                    "kind": "no_error_alert",
+                },
+                "target": {},
+                "result": {"status": "ok"},
+            },
+            {
+                "index": 4,
+                "action": {
+                    "action": "assert",
+                    "kind": "page_text_not_contains",
+                    "value": "用户名或密码错误",
+                },
+                "target": {},
+                "result": {"status": "ok"},
+            },
+        ],
+    )
+    code = TestCodeGenerator(
+        trace_dir=trace_dir,
+        test_name="test_x",
+    ).generate()
+    assert "alerts = _alerts(page)" in code
+    assert "alert['text']" in code
+    assert "alert['level'] == 'error'" in code
+    assert "not_to_contain_text" in code
+    assert "_ALERT_JS" in code
+    assert "_is_checked" in code
+    ast.parse(code)

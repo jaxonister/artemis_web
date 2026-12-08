@@ -85,3 +85,9 @@ def test_system_prompt_contains_feedback_guidance() -> None:
     assert "页面提示" in SYSTEM_PROMPT
     assert "finish(failed)" in SYSTEM_PROMPT
     assert "不要连续重复点击" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_url_guess_guidance() -> None:
+    """系统提示词应禁止凭猜测拼接 URL。"""
+    assert "不要凭猜测拼接 URL" in SYSTEM_PROMPT
+    assert "优先点击页面上的入口链接" in SYSTEM_PROMPT

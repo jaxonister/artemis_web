@@ -17,6 +17,20 @@ async def test_snapshot_contains_elements(driver_page) -> None:
 
 
 @pytest.mark.asyncio
+async def test_snapshot_waits_for_page_ready(driver, monkeypatch) -> None:
+    """快照前应等待页面离开 loading 状态。"""
+    calls: list[object] = []
+
+    async def fake_ready(page) -> None:
+        calls.append(page)
+
+    monkeypatch.setattr(driver, "_wait_for_page_ready", fake_ready)
+    await driver.page.set_content("<button>One</button>")
+    await driver.snapshot()
+    assert calls == [driver.page]
+
+
+@pytest.mark.asyncio
 async def test_ref_is_reused_for_unchanged_element(driver) -> None:
     """页面局部变化时，未变化元素的 ref 应保持不变。"""
     await driver.page.set_content(

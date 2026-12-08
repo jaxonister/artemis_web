@@ -103,14 +103,44 @@ async def test_custom_js_returns_selected_elements(driver_page) -> None:
 
 @pytest.mark.asyncio
 async def test_empty_result_fails(driver_page) -> None:
-    """真实页面返回空数组必须失败。"""
+    """真实页面重试后仍为空数组必须失败。"""
     await driver_page.goto(
         "data:text/html,<div>页面内容</div>"
     )
-    extractor = CustomJsExtractor(js_source="() => []")
+    extractor = CustomJsExtractor(
+        js_source="() => []",
+        empty_retry_times=2,
+        empty_retry_interval_ms=10,
+        ready_timeout_ms=100,
+    )
     with pytest.raises(CustomJsError) as exc_info:
         await extractor.extract(driver_page)
     assert exc_info.value.code == "empty_result"
+
+
+@pytest.mark.asyncio
+async def test_empty_result_retries_until_content_appears(
+    driver_page,
+) -> None:
+    """页面延迟渲染时，空数组应重试直到元素出现。"""
+    await driver_page.goto(
+        "data:text/html,<button>出现</button>"
+    )
+    await driver_page.evaluate(
+        "setTimeout(() => { window.__ready = true }, 300)"
+    )
+    extractor = CustomJsExtractor(
+        js_source=(
+            "() => window.__ready"
+            " ? [{xpath: '/html/body/button', name: '出现'}]"
+            " : []"
+        ),
+        empty_retry_times=6,
+        empty_retry_interval_ms=100,
+        ready_timeout_ms=500,
+    )
+    elements = await extractor.extract(driver_page)
+    assert [element.name for element in elements] == ["出现"]
 
 
 @pytest.mark.asyncio
@@ -140,28 +170,42 @@ async def test_missing_locator_fails(driver_page) -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_target_fails(driver_page) -> None:
-    """xpath 不存在时必须失败。"""
+async def test_missing_target_is_dropped(driver_page) -> None:
+    """xpath 不存在时应丢弃该元素，不终止任务。"""
     extractor = CustomJsExtractor(
         js_source="() => [{xpath: '/html/body/nope'}]"
     )
-    with pytest.raises(CustomJsError) as exc_info:
-        await extractor.extract(driver_page)
-    assert exc_info.value.code == "new_element_not_found"
+    assert await extractor.extract(driver_page) == []
 
 
 @pytest.mark.asyncio
-async def test_hidden_element_fails(driver_page) -> None:
-    """不可见元素必须失败。"""
+async def test_hidden_element_is_dropped(driver_page) -> None:
+    """不可见元素应被丢弃，不终止任务。"""
     await driver_page.set_content(
         '<button style="display:none">隐藏</button>'
     )
     extractor = CustomJsExtractor(
         js_source="() => [{xpath: '/html/body/button'}]"
     )
-    with pytest.raises(CustomJsError) as exc_info:
-        await extractor.extract(driver_page)
-    assert exc_info.value.code == "new_element_not_visible"
+    assert await extractor.extract(driver_page) == []
+
+
+@pytest.mark.asyncio
+async def test_invalid_element_keeps_valid_ones(driver_page) -> None:
+    """单个元素失效时其余元素应正常保留。"""
+    await driver_page.set_content(
+        '<button>好的</button><button style="display:none">隐藏</button>'
+    )
+    extractor = CustomJsExtractor(
+        js_source=(
+            "() => ["
+            "{xpath: '/html/body/button[1]', name: '好的'},"
+            "{xpath: '/html/body/button[2]', name: '隐藏'}"
+            "]"
+        )
+    )
+    elements = await extractor.extract(driver_page)
+    assert [element.name for element in elements] == ["好的"]
 
 
 @pytest.mark.asyncio

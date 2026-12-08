@@ -28,6 +28,7 @@ from artemis_web.config.constants import (
     DEFAULT_BROWSER_TIMEOUT_MS,
     DEFAULT_NEW_PAGE_LOAD_TIMEOUT_MS,
     DEFAULT_NEW_PAGE_SETTLE_MS,
+    DEFAULT_PAGE_READY_TIMEOUT_MS,
     DEFAULT_SETTLE_INTERVAL_MS,
     DEFAULT_SETTLE_TIMEOUT_MS,
     DEFAULT_VIEWPORT_HEIGHT,
@@ -318,6 +319,7 @@ class PlaywrightDriver(BaseWebDriver):
         # 出现并触发切换，若各处重新读取 self.page，会出现
         # “等待旧页、抽取新页”的错位，抽到刚打开尚未渲染的空 DOM。
         page = self.page
+        await self._wait_for_page_ready(page)
         is_stable = await wait_for_dom_stable(
             page,
             timeout_ms=DEFAULT_SETTLE_TIMEOUT_MS,
@@ -435,6 +437,22 @@ class PlaywrightDriver(BaseWebDriver):
             element.name,
             element.frame_index,
         )
+
+    async def _wait_for_page_ready(self, page: Page) -> None:
+        """等待页面离开 loading 状态；超时后继续快照。
+
+        导航后的重定向链或 SPA 首屏可能仍处于 ``loading``，
+        此时 DOM 稳定但内容为空，直接抽取会得到低质量快照。
+
+        :param page: 当前页面对象。
+        """
+        try:
+            await page.wait_for_function(
+                "document.readyState !== 'loading'",
+                timeout=DEFAULT_PAGE_READY_TIMEOUT_MS,
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.debug("等待页面就绪超时，继续快照：{}", error)
 
     async def _resolve(
         self,
@@ -1311,18 +1329,32 @@ class PlaywrightDriver(BaseWebDriver):
             )
 
     async def check(self, element: ElementDescriptor, *, checked: bool) -> None:
-        """勾选或取消勾选。"""
+        """勾选或取消勾选。
+
+        原生 ``input[type=checkbox|radio]`` 使用 ``set_checked``；
+        自绘控件（span/div + 类名，例如 ``icon-select``）不支持
+        ``set_checked``，改为先读取选中状态，需要切换时点击一次。
+        """
         resolved = await self._resolve(element)
         if resolved.locator is None:
             raise ActionError(
                 error_type=ErrorType.NOT_FOUND,
                 message=f"元素 {element.ref} 无法使用坐标勾选",
             )
+        locator = resolved.locator
         try:
-            await resolved.locator.set_checked(
-                checked,
-                timeout=self._action_timeout_ms,
-            )
+            is_native = await self._is_native_checkable(locator)
+            if is_native:
+                await locator.set_checked(
+                    checked,
+                    timeout=self._action_timeout_ms,
+                )
+            else:
+                current = await self._read_checked_state(locator)
+                if current is None or current != checked:
+                    await locator.click(
+                        timeout=self._action_timeout_ms,
+                    )
         except PlaywrightTimeoutError as error:
             raise ActionError(
                 error_type=ErrorType.TIMEOUT,
@@ -1333,6 +1365,48 @@ class PlaywrightDriver(BaseWebDriver):
                 error_type=ErrorType.UNKNOWN,
                 message=f"勾选元素 {element.ref} 失败：{error}",
             ) from error
+
+    @staticmethod
+    async def _is_native_checkable(locator: Any) -> bool:
+        """判断定位器是否指向原生复选框/单选框。"""
+        try:
+            return bool(
+                await locator.evaluate(
+                    """el => el.tagName.toLowerCase() === 'input'
+                      && ['checkbox', 'radio'].includes(
+                        (el.type || '').toLowerCase())"""
+                )
+            )
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    async def _read_checked_state(locator: Any) -> bool | None:
+        """读取自绘控件的选中状态；无法判断时返回 None。"""
+        try:
+            return await locator.evaluate(
+                """el => {
+                  const aria = el.getAttribute('aria-checked');
+                  if (aria === 'true') return true;
+                  if (aria === 'false') return false;
+                  if (el.tagName.toLowerCase() === 'input') {
+                    return Boolean(el.checked);
+                  }
+                  const role = (el.getAttribute('role') || '').toLowerCase();
+                  const marker = String(el.className || '').toLowerCase();
+                  const checkedPattern = /(^|[\\s_-])(checked|selected|active|is-agree)([\\s_-]|$)/;
+                  if (checkedPattern.test(marker)) {
+                    return true;
+                  }
+                  const controlPattern = /(checkbox|check-box|icon-select|icon-radio|switch)/;
+                  const isControl = ['checkbox', 'radio', 'switch']
+                    .includes(role)
+                    || controlPattern.test(marker);
+                  return isControl ? false : null;
+                }"""
+            )
+        except Exception:  # noqa: BLE001
+            return None
 
     async def hover(self, element: ElementDescriptor) -> None:
         """悬停元素。"""
