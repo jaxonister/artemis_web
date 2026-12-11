@@ -340,3 +340,44 @@ def test_generator_page_level_assertions(tmp_path: Path) -> None:
     assert "_ALERT_JS" in code
     assert "_is_checked" in code
     ast.parse(code)
+
+
+def test_generator_expands_batch(tmp_path: Path) -> None:
+    """批量动作应展开为独立的 pytest 语句。"""
+    trace_dir = tmp_path / "task"
+    _write_trace(
+        trace_dir,
+        status={"task_id": "t", "goal": "批量登录", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {
+                    "action": "batch",
+                    "steps": [
+                        {
+                            "action": "fill",
+                            "ref": "e1",
+                            "text": "admin",
+                        },
+                        {"action": "click", "ref": "e2"},
+                    ],
+                },
+                "targets": [
+                    {"role": "textbox", "name": "用户名"},
+                    {"role": "button", "name": "登录"},
+                ],
+                "target": {},
+                "strategy": "",
+                "result": {"status": "ok"},
+            }
+        ],
+    )
+    code = TestCodeGenerator(
+        trace_dir=trace_dir,
+        test_name="test_batch",
+    ).generate()
+    assert "get_by_role('textbox', name='用户名')" in code
+    assert ".fill('admin')" in code
+    assert "get_by_role('button', name='登录')" in code
+    assert ".click()" in code
+    ast.parse(code)

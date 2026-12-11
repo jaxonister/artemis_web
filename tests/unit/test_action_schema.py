@@ -5,16 +5,20 @@ import pytest
 from artemis_web.llm.parser import ActionParseError
 from artemis_web.llm.schemas import (
     AssertAction,
+    BatchAction,
     CheckAction,
     ClickAction,
     ClickXYAction,
+    DismissOverlaysAction,
     FillAction,
     FinishAction,
     NavigateAction,
+    OcrAction,
     PressKeyAction,
     RequestHumanAction,
     ScrollAction,
     SelectAction,
+    SolveCaptchaAction,
     WaitAction,
     parse_action,
 )
@@ -74,3 +78,55 @@ def test_action_rejects_extra_fields() -> None:
     """动作 Schema 不应接受未声明字段。"""
     with pytest.raises(ActionParseError):
         parse_action({"action": "click", "ref": "e1", "evil": True})
+
+
+def test_parse_batch_action() -> None:
+    """批量动作应解析为强类型子步骤。"""
+    action = parse_action(
+        {
+            "action": "batch",
+            "steps": [
+                {"action": "fill", "ref": "e1", "text": "admin"},
+                {"action": "check", "ref": "e2", "checked": True},
+                {"action": "click", "ref": "e3"},
+            ],
+        }
+    )
+    assert isinstance(action, BatchAction)
+    assert len(action.steps) == 3
+    assert isinstance(action.steps[0], FillAction)
+    assert isinstance(action.steps[1], CheckAction)
+    assert isinstance(action.steps[2], ClickAction)
+
+
+def test_batch_rejects_navigation_step() -> None:
+    """批量动作不允许嵌套导航等非确定子动作。"""
+    with pytest.raises(ActionParseError):
+        parse_action(
+            {
+                "action": "batch",
+                "steps": [
+                    {"action": "navigate", "url": "https://x.test"}
+                ],
+            }
+        )
+
+
+def test_parse_dismiss_overlays_action() -> None:
+    """应解析关闭弹窗动作。"""
+    action = parse_action({"action": "dismiss_overlays", "max_count": 3})
+    assert isinstance(action, DismissOverlaysAction)
+    assert action.max_count == 3
+
+
+def test_parse_ocr_actions() -> None:
+    """应解析 OCR 与识别填入动作。"""
+    ocr = parse_action({"action": "ocr", "ref": "e5"})
+    assert isinstance(ocr, OcrAction)
+    assert ocr.ref == "e5"
+
+    captcha = parse_action(
+        {"action": "solve_captcha", "input_ref": "e3"}
+    )
+    assert isinstance(captcha, SolveCaptchaAction)
+    assert captcha.input_ref == "e3"

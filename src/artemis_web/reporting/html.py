@@ -6,6 +6,13 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from artemis_web.reporting.builder import build_report_model_from_data
+from artemis_web.reporting.labels import (
+    action_label,
+    alert_level_label,
+    assertion_label,
+    status_label,
+    strategy_label,
+)
 from artemis_web.reporting.report_model import ReportModel
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -31,6 +38,11 @@ def render_html_report(*, report: ReportModel) -> str:
     )
     environment.filters["duration"] = _format_duration
     environment.filters["datetime"] = _format_time
+    environment.filters["action_label"] = action_label
+    environment.filters["status_label"] = status_label
+    environment.filters["strategy_label"] = strategy_label
+    environment.filters["assertion_label"] = assertion_label
+    environment.filters["alert_level_label"] = alert_level_label
     template = environment.get_template("report.html.j2")
     return template.render(report=report)
 

@@ -18,6 +18,7 @@ class ErrorType(str, Enum):
     TIMEOUT = "timeout"
     NAVIGATION_ERROR = "navigation_error"
     CUSTOM_JS_ERROR = "custom_js_error"
+    OCR_ERROR = "ocr_error"
     LLM_ERROR = "llm_error"
     UNKNOWN = "unknown"
 

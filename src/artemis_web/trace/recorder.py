@@ -51,6 +51,7 @@ class TraceRecorder:
         alerts: list[dict] | None = None,
         started_at: float = 0.0,
         duration_ms: int = 0,
+        timings: dict | None = None,
     ) -> None:
         """记录一步执行。"""
         task_dir = self._store.task_dir(self._task_id)
@@ -72,6 +73,7 @@ class TraceRecorder:
             "alerts": alerts or [],
             "started_at": started_at,
             "duration_ms": duration_ms,
+            "timings": timings or {},
             "timestamp": time.time(),
         }
         steps.append(record)

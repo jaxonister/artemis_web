@@ -42,6 +42,14 @@ async def test_flash_runner_completes_with_fake_llm(driver, fake_llm) -> None:
     assert result.status == TaskStatus.SUCCESS
     assert result.summary == "已打开页面"
     assert result.steps == 2
+    timings = runner.transcript.steps[0].timings
+    assert {
+        "snapshot_ms",
+        "llm_ms",
+        "screenshot_ms",
+        "action_ms",
+        "feedback_ms",
+    } <= set(timings)
 
 
 @pytest.mark.asyncio

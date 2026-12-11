@@ -1,5 +1,6 @@
 """提交后反馈等待集成测试。"""
 
+import time
 from pathlib import Path
 
 import pytest
@@ -64,3 +65,51 @@ async def test_runner_appends_alert_to_step_message(
     first_step = runner.transcript.steps[0]
     assert "页面提示" in first_step.message
     assert "用户名或密码错误" in first_step.message
+
+
+@pytest.mark.asyncio
+async def test_normal_click_exits_early_on_dom_change(
+    driver,
+    monkeypatch,
+) -> None:
+    """普通点击在 DOM 变化后应提前结束反馈等待。"""
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_CLICK_FEEDBACK_TIMEOUT_MS",
+        800,
+    )
+    await driver.page.set_content(
+        '<button id="menu" type="button" '
+        "onclick=\"document.body.appendChild("
+        "document.createElement('p'))\">菜单</button>"
+    )
+    elements = await DomExtractor().extract(driver.page)
+    button = next(
+        element for element in elements if element.name == "菜单"
+    )
+    await driver.click(button)
+    assert driver.last_feedback_ms < 600
+
+
+@pytest.mark.asyncio
+async def test_submit_click_waits_full_timeout(
+    driver,
+    monkeypatch,
+) -> None:
+    """提交类按钮应等待完整的反馈超时。"""
+    monkeypatch.setattr(
+        settings,
+        "ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS",
+        300,
+    )
+    await driver.page.set_content(
+        '<button id="submit" type="submit">提交</button>'
+    )
+    elements = await DomExtractor().extract(driver.page)
+    button = next(
+        element for element in elements if element.name == "提交"
+    )
+    started = time.monotonic()
+    await driver.click(button)
+    elapsed_ms = (time.monotonic() - started) * 1000
+    assert elapsed_ms >= 250

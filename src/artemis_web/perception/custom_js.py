@@ -11,9 +11,10 @@
 
 import asyncio
 import hashlib
+from pathlib import Path
 from typing import Any
 
-from playwright.async_api import Locator, Page
+from playwright.async_api import Page
 
 from artemis_web.config.constants import (
     DEFAULT_CUSTOM_JS_EMPTY_RETRY_INTERVAL_MS,
@@ -55,6 +56,11 @@ class CustomJsExtractor:
         ready_timeout_ms: int = DEFAULT_PAGE_READY_TIMEOUT_MS,
     ) -> None:
         self._js_source = js_source
+        self._enrich_js = (
+            Path(__file__)
+            .with_name("custom_js_enrich_js.js")
+            .read_text(encoding="utf-8")
+        )
         self._timeout_seconds = timeout_seconds
         self._empty_retry_times = max(0, empty_retry_times)
         self._empty_retry_interval_ms = max(0, empty_retry_interval_ms)
@@ -95,50 +101,28 @@ class CustomJsExtractor:
                     detail="自定义 JS 返回空数组",
                 )
 
+        enriched = await self._enrich(page=page, items=raw_result)
+
         elements: list[ElementDescriptor] = []
         for index, item in enumerate(raw_result):
-            if not isinstance(item, dict):
-                raise CustomJsError(
-                    code="invalid_element",
-                    detail=f"下标 {index} 不是对象",
-                )
-            locator = self._locator_for(page=page, item=item)
-            if locator is None:
-                raise CustomJsError(
-                    code="invalid_element",
-                    detail=(
-                        f"下标 {index} 缺少 xpath/selector/css_path"
-                    ),
-                )
-            try:
-                count = await locator.count()
-            except Exception as error:  # noqa: BLE001
+            data = enriched.get(index)
+            if not data or not data.get("found"):
                 logger.warning(
-                    "自定义 JS 元素定位失败，已跳过：index={}, error={}",
+                    "自定义 JS 元素定位失败，已跳过：index={}, xpath={}",
                     index,
-                    error,
+                    item.get("xpath") or item.get("selector"),
                 )
                 continue
-            if count != 1:
+            if data.get("count") != 1:
                 logger.warning(
                     "自定义 JS 元素定位不唯一，已跳过："
                     "index={}, count={}, xpath={}",
                     index,
-                    count,
+                    data.get("count"),
                     item.get("xpath") or item.get("selector"),
                 )
                 continue
-            try:
-                is_visible = await locator.is_visible()
-            except Exception as error:  # noqa: BLE001
-                logger.warning(
-                    "自定义 JS 元素可见性检查失败，已跳过："
-                    "index={}, error={}",
-                    index,
-                    error,
-                )
-                continue
-            if not is_visible:
+            if not data.get("visible"):
                 # 广告/浮层动画期间元素会瞬时不可见，不能因此终止整个任务。
                 logger.warning(
                     "自定义 JS 元素不可见，已跳过：index={}, xpath={}",
@@ -147,13 +131,71 @@ class CustomJsExtractor:
                 )
                 continue
             elements.append(
-                await self._describe(
-                    locator=locator,
-                    item=item,
-                    index=index,
-                )
+                self._describe(item=item, data=data, index=index)
             )
         return elements
+
+    async def _enrich(
+        self,
+        *,
+        page: Page,
+        items: list[Any],
+    ) -> dict[int, dict]:
+        """按 frame 批量补全元素字段，避免逐元素 Playwright 往返。
+
+        :param page: Playwright 页面对象。
+        :param items: 自定义 JS 返回的原始元素数组。
+        :return: 下标 → 补全结果。
+        """
+        frames = page.frames
+        grouped: dict[int, list[tuple[int, dict]]] = {}
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise CustomJsError(
+                    code="invalid_element",
+                    detail=f"下标 {index} 不是对象",
+                )
+            if not (
+                item.get("xpath")
+                or item.get("selector")
+                or item.get("css_path")
+            ):
+                raise CustomJsError(
+                    code="invalid_element",
+                    detail=(
+                        f"下标 {index} 缺少 xpath/selector/css_path"
+                    ),
+                )
+            frame_index = int(item.get("frame_index", 0) or 0)
+            grouped.setdefault(frame_index, []).append((index, item))
+
+        enriched: dict[int, dict] = {}
+        for frame_index, group in grouped.items():
+            frame = (
+                frames[frame_index]
+                if 0 <= frame_index < len(frames)
+                else page.main_frame
+            )
+            payload = [item for _, item in group]
+            try:
+                results = await asyncio.wait_for(
+                    frame.evaluate(self._enrich_js, payload),
+                    timeout=self._timeout_seconds,
+                )
+            except Exception as error:  # noqa: BLE001
+                logger.warning(
+                    "自定义 JS 批量补全失败，跳过该 frame："
+                    "frame_index={}, error={}",
+                    frame_index,
+                    error,
+                )
+                continue
+            if not isinstance(results, list):
+                continue
+            for (index, _), data in zip(group, results):
+                if isinstance(data, dict):
+                    enriched[index] = data
+        return enriched
 
     async def _evaluate(self, page: Page) -> Any:
         """执行自定义 JS，并把执行异常转换为 CustomJsError。"""
@@ -211,79 +253,56 @@ class CustomJsExtractor:
         """判断是否为 ``about:`` 初始页。"""
         return page.url == "about:blank" or page.url.startswith("about:")
 
-    def _locator_for(
-        self,
+    @staticmethod
+    def _describe(
         *,
-        page: Page,
         item: dict,
-    ) -> Locator | None:
-        frame_index = int(item.get("frame_index", 0) or 0)
-        frames = page.frames
-        frame = (
-            frames[frame_index]
-            if 0 <= frame_index < len(frames)
-            else page.main_frame
-        )
-        xpath = str(item.get("xpath") or "").strip()
-        if xpath:
-            if not xpath.startswith(("/", "(", ".")):
-                xpath = "/" + xpath
-            return frame.locator(f"xpath={xpath}")
-        selector = str(item.get("selector") or "").strip()
-        if selector:
-            return frame.locator(selector)
-        css_path = str(item.get("css_path") or "").strip()
-        if css_path:
-            return frame.locator(css_path)
-        return None
-
-    async def _describe(
-        self,
-        *,
-        locator: Locator,
-        item: dict,
+        data: dict,
         index: int,
     ) -> ElementDescriptor:
-        tag = str(item.get("tag") or "")
-        if not tag:
-            tag = await self._safe_evaluate(
-                locator,
-                "el => el.tagName.toLowerCase()",
-                default="",
-            )
-        role = str(item.get("role") or "")
+        """合并自定义 JS 返回项与批量补全结果。"""
+        tag = str(item.get("tag") or data.get("tag") or "")
+        role = str(item.get("role") or data.get("role") or "")
         name = str(item.get("name") or "").strip()
         if not name:
-            name = await self._fallback_name(locator)
-        text = str(item.get("text") or "").strip()
-        if not text:
-            text = await self._safe_inner_text(locator)
-        value = str(item.get("value") or "")
-        if not value:
-            value = await self._safe_input_value(locator)
-        checked = bool(item.get("checked", False))
-        if not checked:
-            try:
-                checked = await locator.is_checked()
-            except Exception:  # noqa: BLE001
-                checked = False
-        is_enabled = bool(item.get("is_enabled", True))
-        if is_enabled:
-            try:
-                is_enabled = await locator.is_enabled()
-            except Exception:  # noqa: BLE001
-                is_enabled = True
+            name = str(data.get("aria_label") or "").strip()
+        if not name:
+            name = str(data.get("text") or "").strip()
+        if not name:
+            name = str(
+                item.get("placeholder")
+                or data.get("placeholder")
+                or ""
+            ).strip()
+        if not name:
+            name = str(data.get("title") or "").strip()
+        if not name:
+            name = str(data.get("alt") or "").strip()
 
-        bbox = self._parse_bbox(item.get("bbox"))
-        if bbox is None:
-            raw_box = await locator.bounding_box()
-            if raw_box:
-                bbox = BBox(
-                    x=raw_box["x"],
-                    y=raw_box["y"],
-                    width=raw_box["width"],
-                    height=raw_box["height"],
-                )
+        text = str(item.get("text") or data.get("text") or "").strip()
+        value = str(item.get("value") or data.get("value") or "")
+        checked = (
+            bool(item["checked"])
+            if "checked" in item
+            else bool(data.get("checked", False))
+        )
+        is_enabled = (
+            bool(item["is_enabled"])
+            if "is_enabled" in item
+            else bool(data.get("enabled", True))
+        )
+        bbox = CustomJsExtractor._parse_bbox(
+            item.get("bbox")
+        ) or CustomJsExtractor._parse_bbox(data.get("bbox"))
+        class_name = (
+            ""
+            if name
+            else str(
+                item.get("class_name")
+                or data.get("class_name")
+                or ""
+            )
+        )
 
         return ElementDescriptor(
             ref="",
@@ -291,12 +310,18 @@ class CustomJsExtractor:
             role=role,
             name=name[:60],
             tag=tag,
-            type=str(item.get("type") or ""),
+            type=str(item.get("type") or data.get("type") or ""),
             label=str(item.get("label") or ""),
-            placeholder=str(item.get("placeholder") or ""),
+            placeholder=str(
+                item.get("placeholder")
+                or data.get("placeholder")
+                or ""
+            ),
             text=text[:60],
-            test_id=str(item.get("test_id") or ""),
-            href=str(item.get("href") or ""),
+            test_id=str(
+                item.get("test_id") or data.get("test_id") or ""
+            ),
+            href=str(item.get("href") or data.get("href") or ""),
             value=value,
             checked=checked,
             is_enabled=is_enabled,
@@ -310,7 +335,7 @@ class CustomJsExtractor:
             xpath=str(item.get("xpath") or ""),
             bbox=bbox,
             container=str(item.get("container") or ""),
-            class_name=str(item.get("class_name") or "")[:60],
+            class_name=class_name[:60],
         )
 
     @staticmethod
@@ -326,44 +351,3 @@ class CustomJsExtractor:
             )
         except (KeyError, TypeError, ValueError):
             return None
-
-    @staticmethod
-    async def _fallback_name(locator: Locator) -> str:
-        try:
-            aria_label = await locator.get_attribute("aria-label")
-        except Exception:  # noqa: BLE001
-            aria_label = ""
-        if aria_label:
-            return aria_label.strip()[:60]
-        try:
-            text = (await locator.inner_text()).strip()
-        except Exception:  # noqa: BLE001
-            text = ""
-        return text[:60]
-
-    @staticmethod
-    async def _safe_inner_text(locator: Locator) -> str:
-        try:
-            return (await locator.inner_text()).strip()[:60]
-        except Exception:  # noqa: BLE001
-            return ""
-
-    @staticmethod
-    async def _safe_input_value(locator: Locator) -> str:
-        try:
-            return await locator.input_value()
-        except Exception:  # noqa: BLE001
-            return ""
-
-    @staticmethod
-    async def _safe_evaluate(
-        locator: Locator,
-        script: str,
-        *,
-        default: str,
-    ) -> str:
-        try:
-            value = await locator.evaluate(script)
-        except Exception:  # noqa: BLE001
-            return default
-        return str(value or default)

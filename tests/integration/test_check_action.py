@@ -28,12 +28,14 @@ async def test_check_custom_control_toggles_by_click(driver) -> None:
 
     await driver.check(element, checked=True)
     assert "selected" in (await locator.get_attribute("class") or "")
+    assert await driver.is_checked(element) is True
 
     await driver.check(element, checked=True)
     assert "selected" in (await locator.get_attribute("class") or "")
 
     await driver.check(element, checked=False)
     assert "selected" not in (await locator.get_attribute("class") or "")
+    assert await driver.is_checked(element) is False
 
 
 @pytest.mark.asyncio

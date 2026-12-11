@@ -1,0 +1,80 @@
+"""批量动作执行测试。"""
+
+from pathlib import Path
+
+import pytest
+
+from artemis_web.agents.flash.runner import FlashRunner
+from artemis_web.constants import TaskStatus
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "demo_site"
+
+
+@pytest.mark.asyncio
+async def test_batch_executes_multiple_steps_in_one_call(
+    driver,
+    fake_llm,
+) -> None:
+    """一次 batch 应完成填写、勾选与点击。"""
+    fake_llm.responses = [
+        {
+            "action": "navigate",
+            "url": (FIXTURES / "login.html").as_uri(),
+        },
+        {
+            "action": "batch",
+            "steps": [
+                {"action": "fill", "ref": "e1", "text": "admin"},
+                {"action": "fill", "ref": "e2", "text": "123456"},
+                {"action": "click", "ref": "e3"},
+            ],
+        },
+        {
+            "action": "finish",
+            "status": "success",
+            "summary": "批量登录完成",
+        },
+    ]
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=10)
+    result = await runner.run(goal="批量登录")
+    assert result.status == TaskStatus.SUCCESS
+    batch_step = next(
+        step
+        for step in runner.transcript.steps
+        if step.action.get("action") == "batch"
+    )
+    assert len(batch_step.targets) == 3
+    assert len(batch_step.action["steps"]) == 3
+    assert "welcome" in driver.current_url
+
+
+@pytest.mark.asyncio
+async def test_batch_aborts_on_failed_sub_step(driver, fake_llm) -> None:
+    """子步骤失败应中止并报告失败序号。"""
+    fake_llm.responses = [
+        {
+            "action": "navigate",
+            "url": (FIXTURES / "login.html").as_uri(),
+        },
+        {
+            "action": "batch",
+            "steps": [
+                {"action": "fill", "ref": "e1", "text": "admin"},
+                {"action": "click", "ref": "e999"},
+            ],
+        },
+        {
+            "action": "finish",
+            "status": "success",
+            "summary": "结束",
+        },
+    ]
+    runner = FlashRunner(driver=driver, llm=fake_llm, max_steps=10)
+    result = await runner.run(goal="批量失败")
+    assert result.status == TaskStatus.SUCCESS
+    batch_step = next(
+        step
+        for step in runner.transcript.steps
+        if step.action.get("action") == "batch"
+    )
+    assert "第 2 步" in batch_step.message

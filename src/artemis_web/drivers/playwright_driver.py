@@ -14,6 +14,7 @@ from playwright.async_api import (
     Browser,
     BrowserContext,
     Error as PlaywrightError,
+    Frame,
     Page,
     Playwright,
     TimeoutError as PlaywrightTimeoutError,
@@ -60,6 +61,143 @@ from artemis_web.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _SCROLL_STEP = 600
+
+_HIGHLIGHT_JS = """
+({x, y, width, height}) => {
+  const existing = document.getElementById('__artemis_web_highlight__');
+  if (existing) existing.remove();
+  const box = document.createElement('div');
+  box.id = '__artemis_web_highlight__';
+  Object.assign(box.style, {
+    position: 'fixed',
+    left: `${x}px`,
+    top: `${y}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+    border: '3px solid #ff2d55',
+    borderRadius: '3px',
+    boxShadow: '0 0 0 2px rgba(255, 45, 85, 0.35)',
+    pointerEvents: 'none',
+    zIndex: '2147483647',
+    boxSizing: 'border-box',
+  });
+  document.body.appendChild(box);
+}
+"""
+
+_CLEAR_HIGHLIGHT_JS = """
+() => {
+  const existing = document.getElementById('__artemis_web_highlight__');
+  if (existing) existing.remove();
+}
+"""
+
+_FIND_CAPTCHA_IMAGE_JS = """
+(input) => {
+  const isVisible = (element) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 20 || rect.height < 10) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const container =
+    input.closest('form') || input.parentElement || document.body;
+  const images = Array.from(container.querySelectorAll('img')).filter(
+    isVisible
+  );
+  if (!images.length) return null;
+  const inputRect = input.getBoundingClientRect();
+  images.sort((first, second) => {
+    const firstRect = first.getBoundingClientRect();
+    const secondRect = second.getBoundingClientRect();
+    const firstDistance = Math.abs(firstRect.top - inputRect.top)
+      + Math.abs(firstRect.left - inputRect.right);
+    const secondDistance = Math.abs(secondRect.top - inputRect.top)
+      + Math.abs(secondRect.left - inputRect.right);
+    return firstDistance - secondDistance;
+  });
+  const target = images[0];
+  const segments = [];
+  let current = target;
+  while (current && current.nodeType === 1) {
+    const tag = current.tagName.toLowerCase();
+    let index = 1;
+    let sibling = current.previousElementSibling;
+    while (sibling) {
+      if (sibling.tagName === current.tagName) index += 1;
+      sibling = sibling.previousElementSibling;
+    }
+    segments.unshift(`${tag}[${index}]`);
+    current = current.parentElement;
+  }
+  return '/' + segments.join('/');
+}
+"""
+
+_DISMISS_OVERLAYS_JS = """
+async ({maxCount}) => {
+  const overlaySelector = '[role="dialog"],[aria-modal="true"],'
+    + '[class*="modal"],[class*="dialog"],[class*="overlay"],'
+    + '[class*="popup"],[class*="mask"]';
+  const closeSelectors = [
+    '[aria-label*="关闭"]',
+    '[aria-label*="close"]',
+    '[aria-label*="Close"]',
+    'button[class*="close"]',
+    '[class*="close"]',
+    '[class*="Close"]',
+  ];
+  const isVisible = (element) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const hasForm = (element) =>
+    Boolean(element.querySelector(
+      'input,textarea,select,[contenteditable="true"]'
+    ));
+  const results = [];
+  const seen = new Set();
+  for (let index = 0; index < maxCount; index += 1) {
+    const candidates = Array.from(
+      document.querySelectorAll(overlaySelector)
+    ).filter(
+      (element) =>
+        isVisible(element) && !hasForm(element) && !seen.has(element)
+    );
+    let clicked = false;
+    for (const overlay of candidates) {
+      let closeElement = null;
+      for (const selector of closeSelectors) {
+        try {
+          closeElement = overlay.querySelector(selector);
+        } catch (error) {
+          closeElement = null;
+        }
+        if (closeElement && isVisible(closeElement)) break;
+      }
+      if (!closeElement) continue;
+      if (closeElement.tagName.toLowerCase() === 'a') continue;
+      const text = String(overlay.innerText || '')
+        .replace(/\\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      seen.add(overlay);
+      closeElement.click();
+      results.push({
+        text,
+        className: String(overlay.className || '').slice(0, 60),
+      });
+      clicked = true;
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      break;
+    }
+    if (!clicked) break;
+  }
+  return results;
+}
+"""
 
 
 class PlaywrightDriver(BaseWebDriver):
@@ -111,6 +249,9 @@ class PlaywrightDriver(BaseWebDriver):
         self._last_alerts: list[AlertDescriptor] = []
         self._page_switch_token = 0
         self._page_switch_tasks: set[asyncio.Task[None]] = set()
+        self._page_videos: list[tuple[Page, Any]] = []
+        self._highlight_frame: Frame | None = None
+        self._last_feedback_ms = 0
 
     @classmethod
     def from_page(cls, page: Page) -> "PlaywrightDriver":
@@ -144,6 +285,20 @@ class PlaywrightDriver(BaseWebDriver):
     def is_headless(self) -> bool:
         """当前浏览器是否无头运行。"""
         return self._headless
+
+    @property
+    def is_highlight_enabled(self) -> bool:
+        """是否在操作元素上绘制红框标记。"""
+        return settings.ARTEMIS_WEB_HIGHLIGHT_TARGET
+
+    @property
+    def last_feedback_ms(self) -> int:
+        """最近一次反馈等待耗时（毫秒）。"""
+        return self._last_feedback_ms
+
+    def reset_feedback_timer(self) -> None:
+        """重置反馈等待计时，避免把上一步耗时带入当前步骤。"""
+        self._last_feedback_ms = 0
 
     @property
     def last_resolution_strategy(self) -> str | None:
@@ -184,24 +339,59 @@ class PlaywrightDriver(BaseWebDriver):
         *,
         before_url: str,
         timeout_ms: int,
+        early_exit_on_dom_change: bool = False,
+        before_signature: str | None = None,
     ) -> list[AlertDescriptor]:
-        """等待导航或可见提示出现。
+        """等待导航、可见提示或 DOM 变化。
 
         :param before_url: 动作前的 URL。
         :param timeout_ms: 最长等待毫秒数。
-        :return: 出现提示时返回提示列表；导航或超时返回空列表。
+        :param early_exit_on_dom_change: DOM 变化时是否提前结束（普通点击）。
+        :param before_signature: 动作前的 DOM 签名；缺省时在调用时采样。
+        :return: 出现提示时返回提示列表；导航/变化/超时返回空列表。
         """
-        deadline = time.monotonic() + timeout_ms / 1000
-        while True:
-            alerts = await self.get_alerts()
-            if alerts:
-                return alerts
-            if self.page.url != before_url:
-                self._last_alerts = []
-                return []
-            if time.monotonic() >= deadline:
-                return []
-            await asyncio.sleep(0.15)
+        started = time.monotonic()
+        try:
+            deadline = started + timeout_ms / 1000
+            if early_exit_on_dom_change:
+                baseline = (
+                    before_signature
+                    if before_signature is not None
+                    else await self._quick_dom_signature()
+                )
+            else:
+                baseline = None
+            while True:
+                alerts = await self.get_alerts()
+                if alerts:
+                    return alerts
+                if self.page.url != before_url:
+                    self._last_alerts = []
+                    return []
+                if (
+                    baseline is not None
+                    and await self._quick_dom_signature() != baseline
+                ):
+                    return []
+                if time.monotonic() >= deadline:
+                    return []
+                await asyncio.sleep(0.15)
+        finally:
+            self._last_feedback_ms = int(
+                (time.monotonic() - started) * 1000
+            )
+
+    async def _quick_dom_signature(self) -> str:
+        """返回轻量 DOM 签名，用于判断点击后页面是否发生变化。"""
+        try:
+            return str(
+                await self.page.evaluate(
+                    "() => `${document.querySelectorAll('*').length}:"
+                    "${document.body ? document.body.textContent.length : 0}`"
+                )
+            )
+        except Exception:  # noqa: BLE001
+            return ""
 
     async def launch(self) -> None:
         """启动浏览器并创建上下文。"""
@@ -222,6 +412,7 @@ class PlaywrightDriver(BaseWebDriver):
         self._context = await self._browser.new_context(**context_options)
         self._page = await self._context.new_page()
         self._page.set_default_timeout(self._timeout_ms)
+        self._remember_page_video(self._page)
         self._context.on("page", self._on_new_page)
         self._page.on("dialog", self._on_dialog)
 
@@ -236,6 +427,7 @@ class PlaywrightDriver(BaseWebDriver):
         关闭 ``ARTEMIS_WEB_AUTO_SWITCH_NEW_PAGE`` 时只登记新页不切换。
         """
         page.on("dialog", self._on_dialog)
+        self._remember_page_video(page)
         if not settings.ARTEMIS_WEB_AUTO_SWITCH_NEW_PAGE:
             logger.info("新标签页未自动切换（开关关闭）：{}", page.url)
             return
@@ -272,6 +464,60 @@ class PlaywrightDriver(BaseWebDriver):
         self._page = page
         logger.info("已切换到新标签页：{}", page.url)
 
+    def _remember_page_video(self, page: Page) -> None:
+        """记录页面与其录屏对象，供关闭时生成录屏清单。"""
+        try:
+            video = page.video
+        except Exception:  # noqa: BLE001
+            video = None
+        if video is not None:
+            self._page_videos.append((page, video))
+
+    async def _write_video_manifest(self) -> None:
+        """写入录屏清单，标记当前活动页面对应的录屏。
+
+        Playwright 为每个标签页单独录制视频；报告需要知道哪一个是
+        当前活动页，否则多标签页任务会展示最早（通常是旧页面）的录屏。
+        """
+        if self._video_dir is None or not self._page_videos:
+            return
+        entries: list[dict] = []
+        for page, video in self._page_videos:
+            try:
+                path = Path(await video.path())
+            except Exception:  # noqa: BLE001
+                continue
+            video_parent = self._video_dir.parent.resolve()
+            try:
+                relative = path.resolve().relative_to(video_parent)
+            except ValueError:
+                relative = Path(path.name)
+            try:
+                url = page.url
+            except Exception:  # noqa: BLE001
+                url = ""
+            entries.append(
+                {
+                    "file": str(relative).replace("\\", "/"),
+                    "url": url,
+                    "is_active": page is self._page,
+                }
+            )
+        if not entries:
+            return
+        manifest = self._video_dir.parent / "videos.json"
+        try:
+            manifest.write_text(
+                json.dumps(
+                    {"videos": entries},
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception as error:  # noqa: BLE001
+            logger.warning("写入录屏清单失败：{}", error)
+
     def _on_dialog(self, dialog) -> None:
         """默认接受弹窗并记录消息。"""
         self._dialog_messages.append(dialog.message)
@@ -284,6 +530,7 @@ class PlaywrightDriver(BaseWebDriver):
         self._page_switch_tasks.clear()
         if self._is_tracing:
             await self.stop_trace()
+        await self._write_video_manifest()
         if self._context is not None:
             await self._context.close()
             self._context = None
@@ -304,6 +551,7 @@ class PlaywrightDriver(BaseWebDriver):
                 error_type=ErrorType.NAVIGATION_ERROR,
                 message=f"导航失败：{url}，原因：{error}",
             ) from error
+        await self._auto_dismiss_overlays()
 
     async def snapshot(
         self,
@@ -437,6 +685,165 @@ class PlaywrightDriver(BaseWebDriver):
             element.name,
             element.frame_index,
         )
+
+    async def highlight_element(self, element: ElementDescriptor) -> None:
+        """在目标元素上绘制红框，用于截图与有头模式观察。"""
+        if not settings.ARTEMIS_WEB_HIGHLIGHT_TARGET:
+            return
+        if element.bbox is None:
+            return
+        frame = self._frame_by_index(element.frame_index)
+        try:
+            await frame.evaluate(
+                _HIGHLIGHT_JS,
+                {
+                    "x": element.bbox.x,
+                    "y": element.bbox.y,
+                    "width": element.bbox.width,
+                    "height": element.bbox.height,
+                },
+            )
+            self._highlight_frame = frame
+        except Exception as error:  # noqa: BLE001
+            logger.debug("绘制元素红框失败：{}", error)
+
+    async def clear_highlight(self) -> None:
+        """移除元素红框标记。"""
+        frame = self._highlight_frame
+        self._highlight_frame = None
+        if frame is None:
+            return
+        try:
+            await frame.evaluate(_CLEAR_HIGHLIGHT_JS)
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def capture_screenshot_base64(self) -> str:
+        """截取当前页面并返回 base64 PNG。"""
+        screenshot_bytes = await self.page.screenshot()
+        return base64.b64encode(screenshot_bytes).decode("utf-8")
+
+    async def capture_element_screenshot_base64(
+        self,
+        element: ElementDescriptor,
+    ) -> str:
+        """截取元素并返回 base64 PNG。"""
+        resolved = await self._resolve(element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"元素 {element.ref} 无法截图",
+            )
+        data = await resolved.locator.screenshot(type="jpeg", quality=90)
+        return base64.b64encode(data).decode("utf-8")
+
+    async def capture_selector_screenshot_base64(
+        self,
+        *,
+        selector: str | None = None,
+        xpath: str | None = None,
+    ) -> str:
+        """按选择器或 XPath 截取元素并返回 base64 PNG。"""
+        if xpath:
+            value = xpath if xpath.startswith(("/", "(", ".")) else "/" + xpath
+            locator = self.page.locator(f"xpath={value}")
+        elif selector:
+            locator = self.page.locator(selector)
+        else:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message="OCR 需要 ref / selector / xpath 之一",
+            )
+        if await locator.count() != 1:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message="OCR 目标图片不存在或不唯一",
+            )
+        data = await locator.screenshot(type="jpeg", quality=90)
+        return base64.b64encode(data).decode("utf-8")
+
+    async def capture_captcha_image_base64(
+        self,
+        input_element: ElementDescriptor,
+    ) -> str:
+        """查找验证码输入框附近的图片并截图。"""
+        resolved = await self._resolve(input_element)
+        if resolved.locator is None:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"验证码输入框 {input_element.ref} 无法定位",
+            )
+        try:
+            xpath = await resolved.locator.evaluate(
+                _FIND_CAPTCHA_IMAGE_JS
+            )
+        except Exception as error:  # noqa: BLE001
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message=f"查找验证码图片失败：{error}",
+            ) from error
+        if not xpath:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message="未找到验证码输入框附近的图片",
+            )
+        frame = self._frame_by_index(input_element.frame_index)
+        locator = frame.locator(f"xpath={xpath}")
+        if await locator.count() != 1:
+            raise ActionError(
+                error_type=ErrorType.NOT_FOUND,
+                message="验证码图片定位不唯一",
+            )
+        data = await locator.screenshot(type="jpeg", quality=90)
+        return base64.b64encode(data).decode("utf-8")
+
+    async def dismiss_overlays(
+        self,
+        *,
+        max_count: int = 5,
+    ) -> list[dict]:
+        """关闭当前所有非表单类弹窗。
+
+        含输入框/下拉/可编辑区域的弹窗会被保留，避免误关登录、
+        验证码或任务表单。
+
+        :param max_count: 最多关闭数量。
+        :return: 已关闭弹窗的描述列表。
+        """
+        dismissed: list[dict] = []
+        for frame_index, frame in enumerate(self.page.frames):
+            try:
+                results = await frame.evaluate(
+                    _DISMISS_OVERLAYS_JS,
+                    {"maxCount": max_count},
+                )
+            except Exception as error:  # noqa: BLE001
+                logger.debug(
+                    "关闭弹窗失败，跳过 frame：frame_index={}, error={}",
+                    frame_index,
+                    error,
+                )
+                continue
+            for item in results or []:
+                if isinstance(item, dict):
+                    dismissed.append(
+                        {**item, "frame_index": frame_index}
+                    )
+        if dismissed:
+            await asyncio.sleep(0.2)
+        return dismissed
+
+    async def _auto_dismiss_overlays(self) -> None:
+        """按配置在导航/刷新后自动关闭非表单弹窗。"""
+        if not settings.ARTEMIS_WEB_AUTO_DISMISS_OVERLAYS:
+            return
+        try:
+            dismissed = await self.dismiss_overlays()
+        except Exception as error:  # noqa: BLE001
+            logger.debug("自动关闭弹窗失败：{}", error)
+            return
+        if dismissed:
+            logger.info("自动关闭 {} 个弹窗", len(dismissed))
 
     async def _wait_for_page_ready(self, page: Page) -> None:
         """等待页面离开 loading 状态；超时后继续快照。
@@ -577,10 +984,13 @@ class PlaywrightDriver(BaseWebDriver):
         *,
         force: bool = False,
         allow_coordinate: bool | None = None,
+        wait_feedback: bool = True,
     ) -> None:
         """点击元素。
 
         坐标兜底默认只在描述符 ``allows_coordinate_fallback`` 为真（canvas）时启用。
+        普通点击使用较短的反馈等待并支持 DOM 变化提前结束；提交类按钮
+        仍等待完整反馈超时。
         """
         coordinate_allowed = (
             element.allows_coordinate_fallback
@@ -588,6 +998,12 @@ class PlaywrightDriver(BaseWebDriver):
             else allow_coordinate
         )
         before_url = self.current_url
+        is_submit = self._is_submit_like(element)
+        before_signature = (
+            None
+            if is_submit
+            else await self._quick_dom_signature()
+        )
         resolved = await self._resolve(
             element,
             allow_coordinate=coordinate_allowed,
@@ -624,10 +1040,30 @@ class PlaywrightDriver(BaseWebDriver):
                 error_type=self._classify_error(str(error)),
                 message=f"点击元素 {element.ref} 失败：{error}",
             ) from error
-        await self.wait_for_feedback(
-            before_url=before_url,
-            timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
-        )
+        if wait_feedback:
+            await self.wait_for_feedback(
+                before_url=before_url,
+                timeout_ms=(
+                    settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS
+                    if is_submit
+                    else settings.ARTEMIS_WEB_CLICK_FEEDBACK_TIMEOUT_MS
+                ),
+                early_exit_on_dom_change=not is_submit,
+                before_signature=before_signature,
+            )
+
+    @staticmethod
+    def _is_submit_like(element: ElementDescriptor) -> bool:
+        """判断点击目标是否可能提交表单。"""
+        type_value = str(element.type or "").lower()
+        tag = str(element.tag or "").lower()
+        if type_value == "submit":
+            return True
+        if tag == "button" and type_value in {"", "submit"}:
+            return True
+        if tag == "input" and type_value == "submit":
+            return True
+        return False
 
     async def fill(
         self,
@@ -941,6 +1377,7 @@ class PlaywrightDriver(BaseWebDriver):
         """刷新页面。"""
         with self._action_guard(action_name="刷新页面"):
             await self.page.reload(wait_until="domcontentloaded")
+        await self._auto_dismiss_overlays()
 
     async def list_tabs(self) -> list[dict]:
         """列出所有标签页。"""
@@ -1230,7 +1667,12 @@ class PlaywrightDriver(BaseWebDriver):
                 message=f"元素 {element.ref} 无法定位",
             )
         with self._action_guard(action_name="勾选检查", element=element):
-            return await resolved.locator.is_checked()
+            if await self._is_native_checkable(resolved.locator):
+                return await resolved.locator.is_checked()
+            state = await self._read_checked_state(resolved.locator)
+            if state is not None:
+                return state
+            return bool(element.checked)
 
     async def is_enabled(self, element: ElementDescriptor) -> bool:
         """检查元素是否可用。"""
@@ -1436,6 +1878,7 @@ class PlaywrightDriver(BaseWebDriver):
         key: str,
         *,
         element: ElementDescriptor | None = None,
+        wait_feedback: bool = True,
     ) -> None:
         """按下键盘按键。"""
         if element is None:
@@ -1447,7 +1890,7 @@ class PlaywrightDriver(BaseWebDriver):
                     error_type=ErrorType.UNKNOWN,
                     message=f"按键 {key} 失败：{error}",
                 ) from error
-            if key.lower() == "enter":
+            if wait_feedback and key.lower() == "enter":
                 await self.wait_for_feedback(
                     before_url=before_url,
                     timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
@@ -1470,7 +1913,7 @@ class PlaywrightDriver(BaseWebDriver):
                 error_type=ErrorType.UNKNOWN,
                 message=f"元素 {element.ref} 按键 {key} 失败：{error}",
             ) from error
-        if key.lower() == "enter":
+        if wait_feedback and key.lower() == "enter":
             await self.wait_for_feedback(
                 before_url=before_url,
                 timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
@@ -1586,11 +2029,18 @@ class PlaywrightDriver(BaseWebDriver):
                 message=f"坐标越界：({x}, {y})",
             )
         before_url = self.current_url
+        before_signature = (
+            await self._quick_dom_signature()
+            if wait_feedback
+            else None
+        )
         await self.page.mouse.click(x, y)
         if wait_feedback:
             await self.wait_for_feedback(
                 before_url=before_url,
-                timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+                timeout_ms=settings.ARTEMIS_WEB_CLICK_FEEDBACK_TIMEOUT_MS,
+                early_exit_on_dom_change=True,
+                before_signature=before_signature,
             )
 
     async def capture_vision_image(self) -> str:
@@ -1603,15 +2053,25 @@ class PlaywrightDriver(BaseWebDriver):
         return base64.b64encode(image_bytes).decode("utf-8")
 
     async def start_trace(self) -> None:
-        """开始 Playwright 原生 trace 录制。"""
+        """按配置开始 Playwright 原生 trace 录制。
+
+        - ``full``：DOM 快照 + 截图 + 源码，回放信息最全但开销大
+        - ``actions``（默认）：只记录动作时间线，开销可忽略
+        - ``off``：不录制
+        """
         if self._context is None:
             raise RuntimeError("浏览器尚未启动，无法开始 trace")
+        mode = settings.ARTEMIS_WEB_TRACE_MODE
+        if mode == "off":
+            self._is_tracing = False
+            return
         if self._trace_dir is not None:
             self._trace_dir.mkdir(parents=True, exist_ok=True)
+        is_full = mode == "full"
         await self.context.tracing.start(
-            screenshots=True,
-            snapshots=True,
-            sources=True,
+            screenshots=is_full,
+            snapshots=is_full,
+            sources=is_full,
         )
         self._is_tracing = True
 

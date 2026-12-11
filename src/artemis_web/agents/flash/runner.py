@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import re
 import time
 import uuid
 from pathlib import Path
@@ -21,6 +22,7 @@ from artemis_web.config.constants import (
     DEFAULT_TASK_MAX_STEPS,
     DEFAULT_TASK_TIMEOUT_SECONDS,
 )
+from artemis_web.config.settings import settings
 from artemis_web.constants import ErrorType, TaskStatus
 from artemis_web.drivers.playwright_driver import PlaywrightDriver
 from artemis_web.drivers.types import ActionError, ElementDescriptor, PageSnapshot
@@ -29,11 +31,13 @@ from artemis_web.llm.prompts import SYSTEM_PROMPT, format_alerts
 from artemis_web.llm.schemas import (
     Action,
     AssertAction,
+    BatchAction,
     CheckAction,
     ClearAction,
     ClickAction,
     ClickSequenceAction,
     ClickXYAction,
+    DismissOverlaysAction,
     DoubleClickAction,
     DragAction,
     EraseAction,
@@ -46,6 +50,7 @@ from artemis_web.llm.schemas import (
     HoverAction,
     LongPressAction,
     NavigateAction,
+    OcrAction,
     PressKeyAction,
     ReadAction,
     ReloadAction,
@@ -54,6 +59,7 @@ from artemis_web.llm.schemas import (
     ScreenshotAction,
     ScrollAction,
     SelectAction,
+    SolveCaptchaAction,
     SwipeAction,
     TabsAction,
     TypeAction,
@@ -62,6 +68,13 @@ from artemis_web.llm.schemas import (
     parse_action,
 )
 from artemis_web.memory.transcript import StepRecord, Transcript
+from artemis_web.perception.ocr import (
+    ModelOcr,
+    OcrError,
+    OcrHandler,
+    build_ocr_handler,
+    sanitize_captcha,
+)
 from artemis_web.perception.extractor import is_interactive_element
 from artemis_web.perception.custom_js import CustomJsError
 from artemis_web.utils.logger import get_logger
@@ -138,6 +151,7 @@ class FlashRunner:
         human_timeout_seconds: float = DEFAULT_HUMAN_HANDOFF_TIMEOUT_SECONDS,
         stagnation_steps: int = DEFAULT_STAGNATION_STEPS,
         vision_mode: str = "off",
+        ocr_handler: OcrHandler | None = None,
     ) -> None:
         self.driver = driver
         self.llm = llm
@@ -149,6 +163,11 @@ class FlashRunner:
         self.human_timeout_seconds = human_timeout_seconds
         self.stagnation_steps = stagnation_steps
         self.vision_mode = vision_mode
+        self.ocr_handler = (
+            ocr_handler
+            if ocr_handler is not None
+            else self._build_default_ocr_handler(llm)
+        )
         self.transcript = Transcript()
         self._last_assertion: dict | None = None
         self._last_targets: list[dict] = []
@@ -159,6 +178,23 @@ class FlashRunner:
         self._progress_count = 0
         self._last_action_name: str | None = None
         self._last_error_type: str | None = None
+
+    @staticmethod
+    def _build_default_ocr_handler(llm: JsonLLM) -> OcrHandler | None:
+        """未显式注入时构造 OCR 处理器。
+
+        配置了任一 OCR_* 时使用独立 OCR 模型；否则复用执行任务的
+        同一个模型实例（要求其支持 complete_text 与图片输入）。
+        """
+        if (
+            settings.OCR_MODEL
+            or settings.OCR_BASE_URL
+            or settings.OCR_API_KEY
+        ):
+            return build_ocr_handler()
+        if callable(getattr(llm, "complete_text", None)):
+            return ModelOcr(client=llm)  # type: ignore[arg-type]
+        return None
 
     async def run(self, goal: str) -> RunResult:
         """执行任务直到结束或触发保护。
@@ -195,8 +231,9 @@ class FlashRunner:
                 )
 
             step_started_at = time.time()
+            snapshot_started = time.monotonic()
             try:
-                snapshot = await self.driver.snapshot(screenshot=True)
+                snapshot = await self.driver.snapshot()
             except CustomJsError as error:
                 detail = (
                     f"{error.code}: {error.detail}"
@@ -209,11 +246,15 @@ class FlashRunner:
                     steps=step_index - 1,
                     error=ErrorType.CUSTOM_JS_ERROR.value,
                 )
+            snapshot_ms = int(
+                (time.monotonic() - snapshot_started) * 1000
+            )
             images = await self._build_vision_images(
                 snapshot=snapshot,
                 last_action_name=self._last_action_name,
             )
             snapshot.vision_used = bool(images)
+            llm_started = time.monotonic()
             try:
                 action = await self._ask_action(
                     goal=goal,
@@ -228,6 +269,7 @@ class FlashRunner:
                     steps=step_index - 1,
                     error=ErrorType.LLM_ERROR.value,
                 )
+            llm_ms = int((time.monotonic() - llm_started) * 1000)
 
             if action is None:
                 return self._result(
@@ -252,7 +294,9 @@ class FlashRunner:
                         message=action.summary,
                         before_url=snapshot.url,
                         after_url=self.driver.current_url,
-                        screenshot_base64=snapshot.screenshot_base64,
+                        screenshot_base64=(
+                            await self._capture_screenshot()
+                        ),
                         perception=self._perception_metadata(snapshot),
                         started_at=step_started_at,
                         duration_ms=int(
@@ -282,7 +326,9 @@ class FlashRunner:
                             message="当前为无头模式，无法人工接管",
                             before_url=snapshot.url,
                             after_url=self.driver.current_url,
-                            screenshot_base64=snapshot.screenshot_base64,
+                            screenshot_base64=(
+                            await self._capture_screenshot()
+                        ),
                             perception=self._perception_metadata(snapshot),
                         started_at=step_started_at,
                         duration_ms=int(
@@ -311,7 +357,9 @@ class FlashRunner:
                         message=message,
                         before_url=snapshot.url,
                         after_url=self.driver.current_url,
-                        screenshot_base64=snapshot.screenshot_base64,
+                        screenshot_base64=(
+                            await self._capture_screenshot()
+                        ),
                         perception=self._perception_metadata(snapshot),
                         started_at=step_started_at,
                         duration_ms=int(
@@ -350,7 +398,7 @@ class FlashRunner:
             try:
                 target_element = self._element_for(
                     snapshot=snapshot,
-                    ref=getattr(action, "ref", None),
+                    ref=self._primary_target_ref(action),
                 )
             except ActionError:
                 target_element = None
@@ -379,16 +427,45 @@ class FlashRunner:
             self.driver.clear_last_alerts()
             before_url = snapshot.url
             target: dict = {}
+            step_screenshot = ""
+            screenshot_started = time.monotonic()
+            highlight_active = False
+            action_ms = 0
+            screenshot_ms = 0
             try:
                 if target_element is not None:
                     target = target_element.model_dump()
-                result_message = await self._execute(
-                    action=action,
-                    snapshot=snapshot,
+                    if self.driver.is_highlight_enabled:
+                        try:
+                            await self.driver.highlight_element(
+                                target_element
+                            )
+                            highlight_active = True
+                        except Exception as error:  # noqa: BLE001
+                            logger.debug(
+                                "元素高亮失败，使用普通截图：{}",
+                                error,
+                            )
+                step_screenshot = await self._capture_screenshot()
+                screenshot_ms = int(
+                    (time.monotonic() - screenshot_started) * 1000
                 )
-                step_status = "ok"
-                step_message = result_message or "成功"
-                self._last_error_type = None
+                action_started = time.monotonic()
+                self.driver.reset_feedback_timer()
+                try:
+                    result_message = await self._execute(
+                        action=action,
+                        snapshot=snapshot,
+                    )
+                    step_status = "ok"
+                    step_message = result_message or "成功"
+                    self._last_error_type = None
+                finally:
+                    action_ms = int(
+                        (time.monotonic() - action_started) * 1000
+                    )
+                    if highlight_active:
+                        await self.driver.clear_highlight()
             except ActionError as error:
                 step_status = "error"
                 step_message = f"失败[{error.error_type.value}]：{error.message}"
@@ -414,6 +491,13 @@ class FlashRunner:
                         "不要重复同一动作）"
                     )
 
+            timings = {
+                "snapshot_ms": snapshot_ms,
+                "llm_ms": llm_ms,
+                "screenshot_ms": screenshot_ms,
+                "action_ms": action_ms,
+                "feedback_ms": self.driver.last_feedback_ms,
+            }
             self.transcript.add_step(
                 record=StepRecord(
                     index=step_index,
@@ -423,7 +507,7 @@ class FlashRunner:
                     before_url=before_url,
                     after_url=self.driver.current_url,
                     target=target,
-                    screenshot_base64=snapshot.screenshot_base64,
+                    screenshot_base64=step_screenshot,
                     strategy=(
                         self.driver.last_resolution_strategy or ""
                         if getattr(action, "ref", None)
@@ -443,6 +527,7 @@ class FlashRunner:
                     duration_ms=int(
                         (time.time() - step_started_at) * 1000
                     ),
+                    timings=timings,
                 )
             )
             last_result = step_message
@@ -473,6 +558,14 @@ class FlashRunner:
                     steps=step_index,
                     error="no_progress",
                 )
+
+    async def _capture_screenshot(self) -> str:
+        """截取当前页面作为步骤截图，失败时返回空串。"""
+        try:
+            return await self.driver.capture_screenshot_base64()
+        except Exception as error:  # noqa: BLE001
+            logger.debug("步骤截图失败，已跳过：{}", error)
+            return ""
 
     async def _build_vision_images(
         self,
@@ -570,6 +663,15 @@ class FlashRunner:
         :return: 可比较的元组，索引 1 为目标身份（无目标为 ``None``）。
         """
         data = action.model_dump()
+        steps_key = (
+            json.dumps(
+                data.get("steps"),
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            if data.get("steps")
+            else ""
+        )
         return (
             data.get("action"),
             FlashRunner._target_identity(target_element),
@@ -579,7 +681,29 @@ class FlashRunner:
             data.get("key"),
             data.get("kind"),
             data.get("attribute"),
+            steps_key,
         )
+
+    @staticmethod
+    def _primary_target_ref(action: Action) -> str | None:
+        """返回动作的主要目标 ref，用于高亮与步骤记录。"""
+        ref = getattr(action, "ref", None)
+        if ref:
+            return ref
+        if isinstance(action, (ClickSequenceAction, BatchAction)):
+            return next(
+                (
+                    step.ref
+                    for step in action.steps
+                    if getattr(step, "ref", None)
+                ),
+                None,
+            )
+        if isinstance(action, SolveCaptchaAction):
+            return action.input_ref
+        if isinstance(action, DragAction):
+            return action.from_ref
+        return None
 
     @staticmethod
     def _target_identity(
@@ -617,6 +741,16 @@ class FlashRunner:
 
     async def _execute(self, *, action: Action, snapshot: PageSnapshot) -> str:
         """执行一个具体动作，返回给模型的文本结果。"""
+        if isinstance(action, OcrAction):
+            return await self._execute_ocr(
+                action=action,
+                snapshot=snapshot,
+            )
+        if isinstance(action, SolveCaptchaAction):
+            return await self._execute_solve_captcha(
+                action=action,
+                snapshot=snapshot,
+            )
         if isinstance(action, NavigateAction):
             await self.driver.navigate(action.url)
             return ""
@@ -723,8 +857,27 @@ class FlashRunner:
                 duration_ms=action.duration_ms,
             )
             return ""
+        if isinstance(action, DismissOverlaysAction):
+            dismissed = await self.driver.dismiss_overlays(
+                max_count=action.max_count,
+            )
+            if not dismissed:
+                return "未发现可关闭的非表单弹窗"
+            texts = [
+                str(item.get("text") or item.get("className") or "")
+                for item in dismissed
+            ]
+            texts = [text for text in texts if text]
+            suffix = f"：{' / '.join(texts[:3])}" if texts else ""
+            return f"已关闭 {len(dismissed)} 个弹窗{suffix}"
+        if isinstance(action, BatchAction):
+            return await self._execute_batch(
+                action=action,
+                snapshot=snapshot,
+            )
         if isinstance(action, ClickSequenceAction):
             self._last_targets = []
+            before_url = self.driver.current_url
             for step in action.steps:
                 element = None
                 if step.ref:
@@ -741,7 +894,10 @@ class FlashRunner:
                             error_type=ErrorType.STALE_REF,
                             message="连续点击缺少目标元素",
                         )
-                    await self.driver.click(element)
+                    await self.driver.click(
+                        element,
+                        wait_feedback=False,
+                    )
                 elif step.action == "fill":
                     if element is None:
                         raise ActionError(
@@ -760,7 +916,12 @@ class FlashRunner:
                     await self.driver.press_key(
                         step.key,
                         element=element,
+                        wait_feedback=False,
                     )
+            await self.driver.wait_for_feedback(
+                before_url=before_url,
+                timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+            )
             return f"已执行 {len(action.steps)} 个连续动作"
         if isinstance(action, PressKeyAction):
             element = self._element_for(snapshot=snapshot, ref=action.ref)
@@ -837,6 +998,253 @@ class FlashRunner:
         raise ActionError(
             error_type=ErrorType.UNKNOWN,
             message=f"不支持的动作：{action.action}",
+        )
+
+    async def _ocr_image(self, image_base64: str) -> str:
+        """调用 OCR 处理器并统一错误类型。"""
+        if self.ocr_handler is None:
+            raise ActionError(
+                error_type=ErrorType.OCR_ERROR,
+                message=(
+                    "未配置 OCR 模型，请设置 OCR_MODEL 或 OPENAI_API_KEY"
+                ),
+            )
+        try:
+            return await self.ocr_handler.recognize(image_base64)
+        except OcrError as error:
+            detail = (
+                f"{error.code}：{error.detail}"
+                if error.detail
+                else error.code
+            )
+            raise ActionError(
+                error_type=ErrorType.OCR_ERROR,
+                message=f"OCR 失败[{detail}]",
+            ) from error
+
+    async def _execute_ocr(
+        self,
+        *,
+        action: OcrAction,
+        snapshot: PageSnapshot,
+    ) -> str:
+        """对图片元素执行 OCR。"""
+        if action.ref:
+            element = self._element_for(
+                snapshot=snapshot,
+                ref=action.ref,
+            )
+            image = await self.driver.capture_element_screenshot_base64(
+                element
+            )
+        elif action.selector or action.xpath:
+            image = (
+                await self.driver.capture_selector_screenshot_base64(
+                    selector=action.selector,
+                    xpath=action.xpath,
+                )
+            )
+        else:
+            raise ActionError(
+                error_type=ErrorType.OCR_ERROR,
+                message="ocr 需要 ref / selector / xpath 之一",
+            )
+        text = await self._ocr_image(image)
+        return f"OCR 结果：{text}"
+
+    async def _execute_solve_captcha(
+        self,
+        *,
+        action: SolveCaptchaAction,
+        snapshot: PageSnapshot,
+    ) -> str:
+        """识别输入框旁的图片并把结果填入输入框。"""
+        input_element = self._element_for(
+            snapshot=snapshot,
+            ref=action.input_ref,
+        )
+        if action.image_ref:
+            image_element = self._element_for(
+                snapshot=snapshot,
+                ref=action.image_ref,
+            )
+            image = await self.driver.capture_element_screenshot_base64(
+                image_element
+            )
+        else:
+            image = await self.driver.capture_captcha_image_base64(
+                input_element
+            )
+        text = await self._ocr_image(image)
+        captcha = sanitize_captcha(text)
+        if (
+            not captcha
+            or len(captcha) > 20
+            or not re.fullmatch(
+                r"[A-Za-z0-9一-鿿]+",
+                captcha,
+            )
+        ):
+            raise ActionError(
+                error_type=ErrorType.OCR_ERROR,
+                message="OCR 结果不像验证码，未填入",
+            )
+        await self.driver.fill(input_element, captcha)
+        return f"OCR 结果：{captcha}，已填入验证码输入框"
+
+    async def _execute_batch(
+        self,
+        *,
+        action: BatchAction,
+        snapshot: PageSnapshot,
+    ) -> str:
+        """顺序执行批量动作，不逐步请求模型。
+
+        子动作失败或目标失效时立即中止，并把失败序号返回给模型。
+        """
+        self._last_targets = []
+        before_url = self.driver.current_url
+        before_signature = await self.driver._quick_dom_signature()
+        needs_feedback = False
+        has_any_click = False
+        for index, step in enumerate(action.steps, start=1):
+            ref = getattr(step, "ref", None)
+            element: ElementDescriptor | None = None
+            if ref:
+                try:
+                    element = self._element_for(
+                        snapshot=snapshot,
+                        ref=ref,
+                    )
+                except ActionError as error:
+                    raise ActionError(
+                        error_type=error.error_type,
+                        message=(
+                            f"批量操作第 {index} 步"
+                            f"（{step.action}）失败：{error.message}"
+                        ),
+                    ) from error
+                self._last_targets.append(element.model_dump())
+            else:
+                self._last_targets.append({})
+            try:
+                await self._execute_batch_step(
+                    step=step,
+                    element=element,
+                )
+            except ActionError as error:
+                raise ActionError(
+                    error_type=error.error_type,
+                    message=(
+                        f"批量操作第 {index} 步"
+                        f"（{step.action}）失败：{error.message}"
+                    ),
+                ) from error
+            if isinstance(step, ClickAction) and element is not None:
+                has_any_click = True
+                needs_feedback = (
+                    needs_feedback
+                    or self.driver._is_submit_like(element)
+                )
+            if isinstance(step, FillAction) and step.submit:
+                needs_feedback = True
+            if (
+                isinstance(step, PressKeyAction)
+                and step.key.lower() == "enter"
+            ):
+                needs_feedback = True
+        if needs_feedback:
+            await self.driver.wait_for_feedback(
+                before_url=before_url,
+                timeout_ms=settings.ARTEMIS_WEB_FEEDBACK_TIMEOUT_MS,
+                before_signature=None,
+            )
+        elif has_any_click:
+            await self.driver.wait_for_feedback(
+                before_url=before_url,
+                timeout_ms=(
+                    settings.ARTEMIS_WEB_CLICK_FEEDBACK_TIMEOUT_MS
+                ),
+                early_exit_on_dom_change=True,
+                before_signature=before_signature,
+            )
+        return f"已执行 {len(action.steps)} 个批量动作"
+
+    async def _execute_batch_step(
+        self,
+        *,
+        step: Action,
+        element: ElementDescriptor | None,
+    ) -> None:
+        """执行批量动作中的单个子动作。"""
+        if isinstance(step, ClickAction):
+            assert element is not None
+            await self.driver.click(
+                element,
+                force=step.force,
+                wait_feedback=False,
+            )
+            return
+        if isinstance(step, FillAction):
+            assert element is not None
+            await self.driver.fill(
+                element,
+                step.text,
+                submit=step.submit,
+            )
+            return
+        if isinstance(step, TypeAction):
+            assert element is not None
+            await self.driver.type_text(
+                element,
+                step.text,
+                clear_first=step.clear_first,
+                delay_ms=step.delay_ms,
+            )
+            return
+        if isinstance(step, ClearAction):
+            assert element is not None
+            await self.driver.clear_input(element)
+            return
+        if isinstance(step, CheckAction):
+            assert element is not None
+            await self.driver.check(
+                element,
+                checked=step.checked,
+            )
+            return
+        if isinstance(step, SelectAction):
+            assert element is not None
+            await self.driver.select(
+                element,
+                value=step.value,
+                by=step.by,
+                label=step.label,
+                index=step.index,
+            )
+            return
+        if isinstance(step, HoverAction):
+            assert element is not None
+            await self.driver.hover(element)
+            return
+        if isinstance(step, PressKeyAction):
+            await self.driver.press_key(
+                step.key,
+                element=element,
+                wait_feedback=False,
+            )
+            return
+        if isinstance(step, WaitAction):
+            await self.driver.wait_for(
+                kind=step.kind,
+                element=element,
+                value=step.value,
+                seconds=step.seconds,
+            )
+            return
+        raise ActionError(
+            error_type=ErrorType.UNKNOWN,
+            message=f"批量操作不支持的动作：{step.action}",
         )
 
     async def _execute_tabs(self, *, action: TabsAction) -> str:

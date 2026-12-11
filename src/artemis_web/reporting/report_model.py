@@ -23,6 +23,8 @@ class StepViewModel(BaseModel):
     strategy: str = ""
     status: str = ""
     message: str = ""
+    message_preview: str = ""
+    message_is_long: bool = False
     before_url: str = ""
     after_url: str = ""
     duration_ms: int = 0
@@ -32,6 +34,41 @@ class StepViewModel(BaseModel):
     alerts: list[dict] = Field(default_factory=list)
     perception: dict = Field(default_factory=dict)
     action_json: str = ""
+    sub_actions: list[dict] = Field(default_factory=list)
+    timings: dict = Field(default_factory=dict)
+    timings_net: dict = Field(default_factory=dict)
+    assertion_failed: bool = False
+
+
+class SlowStepItem(BaseModel):
+    """最慢步骤条目。"""
+
+    index: int
+    action_name: str = ""
+    target_summary: str = ""
+    duration_ms: int = 0
+    bar_percent: int = 0
+
+
+class PerformanceSummary(BaseModel):
+    """步骤耗时汇总。"""
+
+    has_timings: bool = False
+    snapshot_ms: int = 0
+    llm_ms: int = 0
+    screenshot_ms: int = 0
+    action_ms: int = 0
+    feedback_ms: int = 0
+    other_ms: int = 0
+    total_ms: int = 0
+    average_step_ms: int = 0
+    snapshot_percent: int = 0
+    llm_percent: int = 0
+    screenshot_percent: int = 0
+    action_percent: int = 0
+    feedback_percent: int = 0
+    other_percent: int = 0
+    slowest_steps: list[SlowStepItem] = Field(default_factory=list)
 
 
 class TestSummary(BaseModel):
@@ -47,6 +84,7 @@ class ReportModel(BaseModel):
     """完整报告模型。"""
 
     task_id: str = ""
+    report_title: str = ""
     status_label: str = "FAILED"
     goal: str = ""
     start_url: str = ""
@@ -66,6 +104,9 @@ class ReportModel(BaseModel):
     assertions: list[AssertionItem] = Field(default_factory=list)
     alerts: list[dict] = Field(default_factory=list)
     test_summary: TestSummary = Field(default_factory=TestSummary)
+    performance: PerformanceSummary = Field(
+        default_factory=PerformanceSummary
+    )
     environment: dict = Field(default_factory=dict)
     artifacts: dict = Field(default_factory=dict)
     generated_at: str = ""

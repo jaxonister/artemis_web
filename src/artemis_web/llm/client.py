@@ -153,3 +153,63 @@ class LLMClient:
         self._record_usage(response)
         content = response.choices[0].message.content or ""
         return extract_json(content)
+
+    async def complete_text(
+        self,
+        *,
+        system: str,
+        user: str,
+        images: list[str] | None = None,
+    ) -> str:
+        """请求模型并返回纯文本。
+
+        :param system: 系统提示词。
+        :param user: 用户提示词。
+        :param images: 可选 base64 图片列表（默认按 PNG 处理）。
+        :return: 模型返回的文本。
+        """
+        self._last_vision_fallback = False
+        text_messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        messages = text_messages
+        if images:
+            content: list[dict] = [{"type": "text", "text": user}]
+            content.extend(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:image/jpeg;base64,{image}"
+                    },
+                }
+                for image in images
+            )
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": content},
+            ]
+        try:
+            response = await self._create(
+                messages=messages,
+                response_format=False,
+            )
+        except BadRequestError as error:
+            message = str(error).lower()
+            if images and any(
+                key in message
+                for key in ("image", "vision", "multimodal", "content")
+            ):
+                self._last_vision_fallback = True
+                logger.warning(
+                    "模型不支持图片输入，回退纯文本：{}",
+                    error,
+                )
+                response = await self._create(
+                    messages=text_messages,
+                    response_format=False,
+                )
+            else:
+                raise
+        self._record_usage(response)
+        return (response.choices[0].message.content or "").strip()

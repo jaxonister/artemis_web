@@ -12,6 +12,14 @@ def test_settings_defaults(monkeypatch) -> None:
     assert settings.BROWSER_ENGINE == "chromium"
     assert settings.BROWSER_HEADLESS is True
     assert settings.TASK_MAX_STEPS == 0
+    assert settings.ARTEMIS_WEB_TRACE_MODE == "actions"
+    assert settings.ARTEMIS_WEB_VIDEO_ENABLED is True
+    assert settings.ARTEMIS_WEB_HIGHLIGHT_TARGET is True
+    assert settings.ARTEMIS_WEB_AUTO_DISMISS_OVERLAYS is False
+    assert settings.ARTEMIS_WEB_CLICK_FEEDBACK_TIMEOUT_MS == 800
+    assert settings.OCR_MODEL == ""
+    assert settings.OCR_TEMPERATURE == 0.0
+    assert settings.ARTEMIS_WEB_OCR_TIMEOUT_SECONDS == 30.0
     assert settings.ARTEMIS_WEB_CUSTOM_JS_ENABLED is False
     assert settings.ARTEMIS_WEB_CUSTOM_JS_DIR == (
         PROJECT_ROOT / "filters"

@@ -207,12 +207,17 @@ class TaskRegistry:
             human_takeover=human_takeover,
         )
         playwright_dir = self._store.task_dir(task_id) / "playwright"
+        video_dir = (
+            playwright_dir / "video"
+            if settings.ARTEMIS_WEB_VIDEO_ENABLED
+            else None
+        )
         return PlaywrightDriver(
             engine=settings.BROWSER_ENGINE,
             headless=options["headless"],
             timeout_ms=settings.BROWSER_TIMEOUT_MS,
             trace_dir=playwright_dir,
-            video_dir=playwright_dir / "video",
+            video_dir=video_dir,
         )
 
     def _record_transcript(
@@ -237,6 +242,7 @@ class TaskRegistry:
                 alerts=step.alerts,
                 started_at=step.started_at,
                 duration_ms=step.duration_ms,
+                timings=step.timings,
             )
             if step.screenshot_base64:
                 try:

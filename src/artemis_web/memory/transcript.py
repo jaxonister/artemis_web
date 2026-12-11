@@ -22,6 +22,7 @@ class StepRecord(BaseModel):
     alerts: list[dict] = Field(default_factory=list)
     started_at: float = 0.0
     duration_ms: int = 0
+    timings: dict = Field(default_factory=dict)
 
 
 class Transcript:

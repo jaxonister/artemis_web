@@ -4,7 +4,11 @@ import json
 from pathlib import Path
 
 from artemis_web.reporting import write_reports
-from artemis_web.reporting.html import render_html
+from artemis_web.reporting.builder import (
+    build_artifacts,
+    build_report_model_from_data,
+)
+from artemis_web.reporting.html import render_html, render_html_report
 from artemis_web.reporting.markdown import (
     render_markdown,
     render_output_markdown_from_data,
@@ -132,3 +136,239 @@ def test_write_reports_creates_files(tmp_path: Path) -> None:
     )
     assert report_json["status_label"] == "SUCCESS"
 
+
+
+def test_video_artifacts_prefer_active_page(tmp_path: Path) -> None:
+    """多标签页录屏应优先展示当前活动页面对应的视频。"""
+    video_dir = tmp_path / "playwright" / "video"
+    video_dir.mkdir(parents=True)
+    (video_dir / "page_old.webm").write_bytes(b"old")
+    (video_dir / "page_new.webm").write_bytes(b"new")
+    (tmp_path / "playwright" / "videos.json").write_text(
+        json.dumps(
+            {
+                "videos": [
+                    {
+                        "file": "video/page_old.webm",
+                        "url": "https://x.test/old",
+                        "is_active": False,
+                    },
+                    {
+                        "file": "video/page_new.webm",
+                        "url": "https://x.test/new",
+                        "is_active": True,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    artifacts = build_artifacts(tmp_path)
+    assert artifacts["video"] == "playwright/video/page_new.webm"
+    assert artifacts["video_2"] == "playwright/video/page_old.webm"
+
+
+def test_video_artifacts_fallback_to_latest(tmp_path: Path) -> None:
+    """没有录屏清单时退回到修改时间最新的视频。"""
+    import os
+
+    video_dir = tmp_path / "playwright" / "video"
+    video_dir.mkdir(parents=True)
+    old = video_dir / "page_old.webm"
+    new = video_dir / "page_new.webm"
+    old.write_bytes(b"old")
+    new.write_bytes(b"new")
+    os.utime(old, (1000, 1000))
+    os.utime(new, (2000, 2000))
+    artifacts = build_artifacts(tmp_path)
+    assert artifacts["video"] == "playwright/video/page_new.webm"
+
+
+def _timed_steps() -> list[dict]:
+    return [
+        {
+            "index": 1,
+            "action": {"action": "click", "ref": "e1"},
+            "target": {"role": "button", "name": "登录"},
+            "strategy": "role_exact",
+            "result": {"status": "ok"},
+            "duration_ms": 3000,
+            "timings": {
+                "snapshot_ms": 500,
+                "llm_ms": 1000,
+                "screenshot_ms": 100,
+                "action_ms": 1200,
+                "feedback_ms": 800,
+            },
+        },
+        {
+            "index": 2,
+            "action": {"action": "fill", "ref": "e2"},
+            "target": {"role": "textbox", "name": "用户名"},
+            "strategy": "label",
+            "result": {"status": "ok"},
+            "duration_ms": 1000,
+            "timings": {
+                "snapshot_ms": 200,
+                "llm_ms": 300,
+                "screenshot_ms": 50,
+                "action_ms": 400,
+                "feedback_ms": 0,
+            },
+        },
+    ]
+
+
+def test_builder_performance_summary() -> None:
+    """报告应汇总各阶段耗时并挑选最慢步骤。"""
+    model = build_report_model_from_data(
+        status={"task_id": "t", "status": "success"},
+        steps=_timed_steps(),
+    )
+    assert model.performance.has_timings is True
+    assert model.performance.snapshot_ms == 700
+    assert model.performance.llm_ms == 1300
+    assert model.performance.action_ms == 800
+    assert model.performance.feedback_ms == 800
+    assert model.performance.total_ms == 4000
+    assert model.performance.slowest_steps[0].index == 1
+
+
+def test_html_report_uses_chinese_labels() -> None:
+    """动作、状态与定位策略应显示中文。"""
+    html = render_html(
+        status={"task_id": "t", "status": "success"},
+        steps=_timed_steps(),
+    )
+    assert "点击" in html
+    assert "成功" in html
+    assert "角色精确" in html
+    assert "快照" in html
+    assert "反馈等待" in html
+    assert "<details open>" in html
+
+
+def test_html_report_hides_empty_sections() -> None:
+    """没有提示、断言与 timings 时不应渲染对应面板。"""
+    html = render_html(
+        status={"task_id": "t", "status": "success"},
+        steps=[],
+    )
+    assert 'id="alerts"' not in html
+    assert 'id="assertions"' not in html
+    assert 'id="performance"' not in html
+
+
+def test_html_report_embeds_video(tmp_path: Path) -> None:
+    """活动页面录屏应以内嵌播放器展示。"""
+    video_dir = tmp_path / "playwright" / "video"
+    video_dir.mkdir(parents=True)
+    (video_dir / "page_new.webm").write_bytes(b"video")
+    (tmp_path / "playwright" / "videos.json").write_text(
+        json.dumps(
+            {
+                "videos": [
+                    {
+                        "file": "video/page_new.webm",
+                        "url": "https://x.test",
+                        "is_active": True,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    model = build_report_model_from_data(
+        status={"task_id": "t", "status": "success"},
+        steps=_timed_steps(),
+        task_dir=tmp_path,
+    )
+    html = render_html_report(report=model)
+    assert "<video" in html
+    assert "playwright/video/page_new.webm" in html
+
+
+def test_report_title_derived_from_goal() -> None:
+    """报告名称应从目标首行推导，URL 任务使用站点名。"""
+    model = build_report_model_from_data(
+        status={
+            "task_id": "t1",
+            "goal": "1.访问网址：https://www.youlu.com，关闭弹窗",
+        },
+        steps=[],
+    )
+    assert model.report_title == "youlu.com 自动化任务"
+
+
+def test_long_failed_message_is_collapsible_and_open() -> None:
+    """失败步骤的长消息应默认展开完整内容。"""
+    message = (
+        "失败[unknown]：勾选检查 e163 失败\nCall log:\n"
+        + "  - waiting for locator(\"xpath=/html[1]/body[1]/div[16]/"
+        + "x" * 400
+    )
+    html = render_html(
+        status={"task_id": "t", "status": "failed"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "assert", "kind": "checked"},
+                "result": {"status": "error", "message": message},
+                "target": {},
+            }
+        ],
+    )
+    assert "展开完整内容" in html
+    assert '<details class="long-text" open>' in html
+    assert "…" in html
+
+
+def test_html_contains_lightbox_and_task_info(tmp_path: Path) -> None:
+    """报告应包含灯箱、任务信息卡片与截图触发点。"""
+    screenshots = tmp_path / "screenshots"
+    screenshots.mkdir()
+    (screenshots / "0001.png").write_bytes(b"png")
+    model = build_report_model_from_data(
+        status={"task_id": "t", "status": "success", "goal": "登录"},
+        steps=_timed_steps()[:1],
+        task_dir=tmp_path,
+    )
+    html = render_html_report(report=model)
+    assert 'id="lightbox"' in html
+    assert 'id="lightbox-close"' in html
+    assert 'data-lightbox="screenshots/0001.png"' in html
+    assert 'id="task-info"' in html
+    assert "任务目标" in html
+
+
+def test_report_shows_batch_sub_actions() -> None:
+    """批量动作应在步骤中展示子动作列表。"""
+    html = render_html(
+        status={"task_id": "t", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {
+                    "action": "batch",
+                    "steps": [
+                        {
+                            "action": "fill",
+                            "ref": "e1",
+                            "text": "admin",
+                        },
+                        {"action": "click", "ref": "e2"},
+                    ],
+                },
+                "targets": [
+                    {"role": "textbox", "name": "用户名"},
+                    {"role": "button", "name": "登录"},
+                ],
+                "target": {},
+                "result": {"status": "ok"},
+            }
+        ],
+    )
+    assert "批量操作" in html
+    assert "sub-actions" in html
+    assert "填写" in html
+    assert "用户名" in html

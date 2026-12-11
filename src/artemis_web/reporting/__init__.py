@@ -34,11 +34,6 @@ def write_reports(task_dir: Path) -> tuple[Path, Path]:
     notes_dir = task_dir / "notes"
     notes_dir.mkdir(parents=True, exist_ok=True)
 
-    report.artifacts.setdefault("output_note", "notes/output.md")
-    report.artifacts.setdefault("report_md", "report.md")
-    report.artifacts.setdefault("report_html", "report.html")
-    report.artifacts.setdefault("report_json", "report.json")
-
     output_path = notes_dir / "output.md"
     output_path.write_text(
         render_output_markdown(report=report),

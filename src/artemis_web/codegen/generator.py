@@ -197,8 +197,49 @@ class TestCodeGenerator:
                 "  # 视觉坐标兜底，建议人工替换为语义定位"
             ]
 
+        if action_name == "dismiss_overlays":
+            return [
+                "# 关闭非表单弹窗：dismiss_overlays 为运行时能力，"
+                "生成代码需按页面补充关闭逻辑"
+            ]
+
+        if action_name == "ocr":
+            return ["# OCR 识别：由运行时 OCR 模型执行，生成代码需接入 OCR"]
+        if action_name == "solve_captcha":
+            return [
+                "# 识别并填入验证码：由运行时 OCR 模型执行，"
+                "生成代码需接入 OCR"
+            ]
+
         if action_name == "swipe":
             return self._swipe_lines(action=action, target=target)
+
+        if action_name == "batch":
+            lines: list[str] = []
+            for index, sub_step in enumerate(action.get("steps", [])):
+                if not isinstance(sub_step, dict):
+                    continue
+                sub_target = (
+                    targets[index]
+                    if index < len(targets)
+                    else {}
+                )
+                try:
+                    lines.extend(
+                        self._step_to_lines(
+                            {
+                                "action": sub_step,
+                                "target": sub_target,
+                                "strategy": strategy,
+                            }
+                        )
+                    )
+                except ValueError:
+                    lines.append(
+                        f"# 批量子步骤 {sub_step.get('action')} "
+                        "缺少可用定位，需人工补充"
+                    )
+            return lines or ["# 批量操作：无子步骤"]
 
         if action_name == "click_sequence":
             lines: list[str] = []

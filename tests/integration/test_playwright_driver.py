@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from artemis_web.config.settings import settings
 from artemis_web.drivers.playwright_driver import PlaywrightDriver
 
 
@@ -48,3 +49,22 @@ async def test_dialog_is_accepted_and_recorded(driver) -> None:
         timeout=5,
     )
     assert "hi" in driver.dialog_messages
+
+
+@pytest.mark.asyncio
+async def test_trace_mode_off_disables_tracing(driver, monkeypatch) -> None:
+    """trace 模式为 off 时不启动录制。"""
+    monkeypatch.setattr(settings, "ARTEMIS_WEB_TRACE_MODE", "off")
+    await driver.start_trace()
+    assert driver._is_tracing is False
+
+
+@pytest.mark.asyncio
+async def test_trace_mode_actions_starts_tracing(driver, monkeypatch) -> None:
+    """trace 模式为 actions 时启动轻量录制。"""
+    monkeypatch.setattr(settings, "ARTEMIS_WEB_TRACE_MODE", "actions")
+    await driver.start_trace()
+    try:
+        assert driver._is_tracing is True
+    finally:
+        await driver.stop_trace()

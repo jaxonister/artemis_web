@@ -1,12 +1,15 @@
 """从 status.json 与 trace.json 构建报告模型。"""
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
 from artemis_web.reporting.report_model import (
     AssertionItem,
+    PerformanceSummary,
     ReportModel,
+    SlowStepItem,
     StepViewModel,
     TestSummary,
 )
@@ -19,6 +22,149 @@ _STATUS_LABELS = {
     "running": "PARTIAL",
     "pending": "PARTIAL",
 }
+
+_TIMING_KEYS = (
+    "snapshot_ms",
+    "llm_ms",
+    "screenshot_ms",
+    "action_ms",
+    "feedback_ms",
+)
+
+
+def _normalize_timings(timings: dict) -> dict:
+    """拆分动作耗时与反馈等待，兼容旧 trace 的未重置计时。"""
+    data = {
+        key: int(timings.get(key, 0) or 0)
+        for key in _TIMING_KEYS
+    }
+    action_ms = data.get("action_ms", 0)
+    feedback_ms = data.get("feedback_ms", 0)
+    if feedback_ms > action_ms:
+        # 旧 trace 未按步骤重置反馈计时，反馈值不可信。
+        feedback_ms = 0
+    data["action_ms"] = max(action_ms - feedback_ms, 0)
+    data["feedback_ms"] = feedback_ms
+    return data
+
+
+_MESSAGE_PREVIEW_CHARS = 300
+_MESSAGE_PREVIEW_LINES = 3
+_MESSAGE_LONG_LINES = 6
+
+
+def _message_is_long(message: str) -> bool:
+    """判断步骤消息是否需要折叠。"""
+    return (
+        len(message) > _MESSAGE_PREVIEW_CHARS
+        or len(message.splitlines()) > _MESSAGE_LONG_LINES
+    )
+
+
+def _message_preview(message: str) -> str:
+    """生成步骤消息预览。"""
+    lines = message.splitlines()
+    preview = "\n".join(lines[:_MESSAGE_PREVIEW_LINES])
+    if len(preview) > _MESSAGE_PREVIEW_CHARS:
+        return preview[:_MESSAGE_PREVIEW_CHARS] + "…"
+    if len(lines) > _MESSAGE_PREVIEW_LINES:
+        return preview + "\n…"
+    return preview
+
+
+def _derive_report_title(*, goal: str, task_id: str) -> str:
+    """从任务目标首行推导报告名称。"""
+    for line in goal.splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        text = re.sub(r"^\d+\s*[.、)．]\s*", "", text)
+        text = re.sub(r"^[-*]\s*", "", text).strip()
+        if not text:
+            continue
+        url_match = re.search(r"https?://([^/\s，,]+)", text)
+        if url_match:
+            prefix = text[: url_match.start()].strip(" ：:，,。")
+            if prefix and prefix not in {"访问网址", "打开", "访问"}:
+                return prefix[:60]
+            host = url_match.group(1)
+            if host.startswith("www."):
+                host = host[4:]
+            return f"{host} 自动化任务"[:60]
+        return text[:60]
+    return f"任务 {task_id}" if task_id else "任务报告"
+
+
+def _build_performance(
+    step_views: list[StepViewModel],
+) -> PerformanceSummary:
+    """汇总各阶段耗时并挑选最慢步骤。"""
+    totals = {key: 0 for key in _TIMING_KEYS}
+    has_timings = False
+    for view in step_views:
+        if not view.timings_net:
+            continue
+        has_timings = True
+        for key in _TIMING_KEYS:
+            totals[key] += int(view.timings_net.get(key, 0) or 0)
+
+    total_ms = sum(view.duration_ms for view in step_views)
+    action_ms = totals["action_ms"]
+    accounted = (
+        totals["snapshot_ms"]
+        + totals["llm_ms"]
+        + totals["screenshot_ms"]
+        + action_ms
+        + totals["feedback_ms"]
+    )
+    other_ms = max(total_ms - accounted, 0) if has_timings else 0
+
+    def percent(value: int) -> int:
+        if not has_timings or total_ms <= 0:
+            return 0
+        return int(round(value / total_ms * 100))
+
+    slowest_views = sorted(
+        step_views,
+        key=lambda view: view.duration_ms,
+        reverse=True,
+    )[:5]
+    max_duration = slowest_views[0].duration_ms if slowest_views else 0
+    slowest_steps = [
+        SlowStepItem(
+            index=view.index,
+            action_name=view.action_name,
+            target_summary=view.target_summary,
+            duration_ms=view.duration_ms,
+            bar_percent=(
+                int(view.duration_ms / max_duration * 100)
+                if max_duration > 0
+                else 0
+            ),
+        )
+        for view in slowest_views
+    ]
+
+    return PerformanceSummary(
+        has_timings=has_timings,
+        snapshot_ms=totals["snapshot_ms"],
+        llm_ms=totals["llm_ms"],
+        screenshot_ms=totals["screenshot_ms"],
+        action_ms=action_ms,
+        feedback_ms=totals["feedback_ms"],
+        other_ms=other_ms,
+        total_ms=total_ms,
+        average_step_ms=(
+            total_ms // len(step_views) if step_views else 0
+        ),
+        snapshot_percent=percent(totals["snapshot_ms"]),
+        llm_percent=percent(totals["llm_ms"]),
+        screenshot_percent=percent(totals["screenshot_ms"]),
+        action_percent=percent(action_ms),
+        feedback_percent=percent(totals["feedback_ms"]),
+        other_percent=percent(other_ms),
+        slowest_steps=slowest_steps,
+    )
 
 
 def _target_summary(target: dict | None) -> str:
@@ -82,6 +228,35 @@ def build_report_model_from_data(
             Path(task_dir) / screenshot
         ).exists():
             screenshot = ""
+        raw_timings = step.get("timings") or {}
+        timings = {
+            key: int(raw_timings.get(key, 0) or 0)
+            for key in _TIMING_KEYS
+        } if raw_timings else {}
+        timings_net = _normalize_timings(timings) if timings else {}
+        sub_actions: list[dict] = []
+        raw_sub_steps = action.get("steps")
+        if isinstance(raw_sub_steps, list):
+            action_targets = step.get("targets") or []
+            for sub_index, sub_step in enumerate(raw_sub_steps, start=1):
+                if not isinstance(sub_step, dict):
+                    continue
+                sub_target = (
+                    action_targets[sub_index - 1]
+                    if sub_index - 1 < len(action_targets)
+                    else {}
+                )
+                sub_actions.append(
+                    {
+                        "index": sub_index,
+                        "action": str(sub_step.get("action") or ""),
+                        "target_summary": _target_summary(sub_target),
+                        "text": str(sub_step.get("text") or ""),
+                        "key": str(sub_step.get("key") or ""),
+                        "value": str(sub_step.get("value") or ""),
+                    }
+                )
+        message = str(result.get("message") or "")
         step_views.append(
             StepViewModel(
                 index=index,
@@ -90,7 +265,9 @@ def build_report_model_from_data(
                 target_summary=_target_summary(step.get("target")),
                 strategy=str(step.get("strategy") or ""),
                 status=str(result.get("status") or ""),
-                message=str(result.get("message") or ""),
+                message=message,
+                message_preview=_message_preview(message),
+                message_is_long=_message_is_long(message),
                 before_url=str(step.get("before_url") or ""),
                 after_url=str(step.get("after_url") or ""),
                 duration_ms=duration_ms,
@@ -100,6 +277,13 @@ def build_report_model_from_data(
                 alerts=step_alerts,
                 perception=step.get("perception", {}) or {},
                 action_json=json.dumps(action, ensure_ascii=False),
+                sub_actions=sub_actions,
+                timings=timings,
+                timings_net=timings_net,
+                assertion_failed=bool(
+                    assertion
+                    and str(assertion.get("status", "")) == "failed"
+                ),
             )
         )
         if str(action.get("action", "")) == "assert":
@@ -168,6 +352,10 @@ def build_report_model_from_data(
 
     return ReportModel(
         task_id=str(status.get("task_id") or ""),
+        report_title=_derive_report_title(
+            goal=str(status.get("goal") or ""),
+            task_id=str(status.get("task_id") or ""),
+        ),
         status_label=_STATUS_LABELS.get(
             str(status.get("status") or ""),
             "FAILED",
@@ -197,10 +385,71 @@ def build_report_model_from_data(
             inconclusive=inconclusive,
             unchecked=unchecked,
         ),
+        performance=_build_performance(step_views),
         environment=environment,
         artifacts=artifacts,
         generated_at=datetime.now().isoformat(timespec="seconds"),
     )
+
+
+def _video_artifacts(*, task_dir: Path) -> dict[str, str]:
+    """选择录屏产物，优先当前活动页面对应的视频。
+
+    Playwright 为每个标签页单独录制视频。旧实现按文件名排序取第一个，
+    多标签页任务会展示最早（通常是旧页面）的录屏。
+    """
+    video_dir = task_dir / "playwright" / "video"
+    manifest = task_dir / "playwright" / "videos.json"
+    entries: list[dict] = []
+    if manifest.exists():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            entries = [
+                entry
+                for entry in data.get("videos", [])
+                if isinstance(entry, dict)
+            ]
+        except Exception:  # noqa: BLE001
+            entries = []
+
+    def resolve(entry: dict) -> Path | None:
+        raw = Path(str(entry.get("file", "")))
+        path = raw if raw.is_absolute() else task_dir / "playwright" / raw
+        return path if path.is_file() else None
+
+    def display_path(path: Path) -> str:
+        try:
+            return str(path.resolve().relative_to(task_dir.resolve()))
+        except ValueError:
+            return str(path)
+
+    artifacts: dict[str, str] = {}
+    if entries:
+        active = next(
+            (entry for entry in entries if entry.get("is_active")),
+            entries[-1],
+        )
+        ordered = [active] + [
+            entry for entry in entries if entry is not active
+        ]
+        index = 0
+        for entry in ordered:
+            path = resolve(entry)
+            if path is None:
+                continue
+            key = "video" if index == 0 else f"video_{index + 1}"
+            artifacts[key] = display_path(path)
+            index += 1
+        return artifacts
+
+    videos = sorted(
+        (path for path in video_dir.glob("*") if path.is_file()),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    if videos:
+        artifacts["video"] = display_path(videos[0])
+    return artifacts
 
 
 def build_artifacts(task_dir: Path) -> dict:
@@ -214,23 +463,8 @@ def build_artifacts(task_dir: Path) -> dict:
         )
     video_dir = task_dir / "playwright" / "video"
     if video_dir.exists():
-        videos = sorted(video_dir.glob("*"))
-        if videos:
-            artifacts["video"] = str(
-                videos[0].relative_to(task_dir)
-            )
-    screenshots = task_dir / "screenshots"
-    if screenshots.exists():
-        artifacts["screenshots"] = "screenshots/"
-    dom_dir = task_dir / "dom"
-    if dom_dir.exists():
-        artifacts["dom"] = "dom/"
-    for name in ("report.json", "report.md", "report.html"):
-        if (task_dir / name).exists():
-            artifacts[name] = name
-    output_note = task_dir / "notes" / "output.md"
-    if output_note.exists():
-        artifacts["output_note"] = "notes/output.md"
+        artifacts.update(_video_artifacts(task_dir=task_dir))
+    # 截图、DOM、报告文件本身不重复列在产物区；报告只保留 trace 与录屏。
     return artifacts
 
 

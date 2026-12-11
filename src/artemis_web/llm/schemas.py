@@ -317,6 +317,51 @@ class FinishAction(BaseActionModel):
     summary: str = ""
 
 
+class DismissOverlaysAction(BaseActionModel):
+    """一次性关闭当前所有非表单类弹窗。"""
+
+    action: Literal["dismiss_overlays"] = "dismiss_overlays"
+    max_count: int = Field(default=5, ge=1, le=10)
+
+
+class OcrAction(BaseActionModel):
+    """对图片元素执行 OCR。"""
+
+    action: Literal["ocr"] = "ocr"
+    ref: str | None = None
+    selector: str | None = None
+    xpath: str | None = None
+
+
+class SolveCaptchaAction(BaseActionModel):
+    """识别输入框旁的验证码图片并填入。"""
+
+    action: Literal["solve_captcha"] = "solve_captcha"
+    input_ref: str
+    image_ref: str | None = None
+
+
+BatchStep = Annotated[
+    ClickAction
+    | FillAction
+    | TypeAction
+    | ClearAction
+    | CheckAction
+    | SelectAction
+    | PressKeyAction
+    | HoverAction
+    | WaitAction,
+    Field(discriminator="action"),
+]
+
+
+class BatchAction(BaseActionModel):
+    """一次 LLM 调用后执行的确定性子动作序列。"""
+
+    action: Literal["batch"] = "batch"
+    steps: list[BatchStep] = Field(min_length=1, max_length=12)
+
+
 Action = Annotated[
     ClickAction
     | FillAction
@@ -342,6 +387,10 @@ Action = Annotated[
     | SwipeAction
     | ClickXYAction
     | ClickSequenceAction
+    | BatchAction
+    | DismissOverlaysAction
+    | OcrAction
+    | SolveCaptchaAction
     | AssertAction
     | ReadAction
     | WaitAction

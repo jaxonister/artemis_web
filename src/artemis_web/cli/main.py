@@ -18,6 +18,10 @@ from artemis_web.llm.prompts import format_elements
 from artemis_web.mcp.tools.diagnose import run_diagnosis
 from artemis_web.reporting import write_reports
 from artemis_web.runtime.task_registry import TaskRegistry
+from artemis_web.runtime.script_runner import (
+    ScriptRunner,
+    load_replay_steps,
+)
 from artemis_web.trace.replay import TraceReplay
 from artemis_web.trace.store import TraceStore
 from artemis_web.utils.logger import get_logger, setup_logger
@@ -276,6 +280,53 @@ def generate(
         if result.returncode != 0:
             console.print(result.stderr[-_OUTPUT_LIMIT:])
             raise typer.Exit(code=result.returncode)
+
+
+@app.command()
+def replay(
+    task_id: str = typer.Argument(..., help="要回放的任务 ID"),
+    headed: bool = typer.Option(
+        False,
+        "--headed",
+        help="使用有头浏览器",
+    ),
+) -> None:
+    """不调用模型，按已有 trace 回放固定脚本。"""
+    _prepare_logging()
+    task_dir = _store().task_dir(task_id)
+    steps = load_replay_steps(task_dir)
+    if not steps:
+        console.print(f"[red]任务没有可回放的步骤：{task_id}[/red]")
+        raise typer.Exit(code=1)
+
+    async def _run() -> None:
+        driver = PlaywrightDriver(
+            engine=settings.BROWSER_ENGINE,
+            headless=(
+                False if headed else settings.BROWSER_HEADLESS
+            ),
+            timeout_ms=settings.BROWSER_TIMEOUT_MS,
+        )
+        await driver.launch()
+        try:
+            result = await ScriptRunner(
+                driver=driver,
+                steps=steps,
+                task_id=f"{task_id}-replay",
+                trace_dir=task_dir / "replay",
+            ).run()
+        finally:
+            await driver.close()
+        console.print_json(data=result.to_dict())
+        raise typer.Exit(
+            code=(
+                0
+                if result.status == TaskStatus.SUCCESS.value
+                else 1
+            )
+        )
+
+    asyncio.run(_run())
 
 
 @app.command()

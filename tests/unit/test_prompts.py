@@ -91,3 +91,10 @@ def test_system_prompt_contains_url_guess_guidance() -> None:
     """系统提示词应禁止凭猜测拼接 URL。"""
     assert "不要凭猜测拼接 URL" in SYSTEM_PROMPT
     assert "优先点击页面上的入口链接" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_batch_and_dismiss_guidance() -> None:
+    """系统提示词应包含批量和弹窗清理指引。"""
+    assert "batch" in SYSTEM_PROMPT
+    assert "dismiss_overlays" in SYSTEM_PROMPT
+    assert "登录成功后不要 reload" in SYSTEM_PROMPT
