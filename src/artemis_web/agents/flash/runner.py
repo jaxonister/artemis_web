@@ -72,6 +72,7 @@ from artemis_web.llm.schemas import (
     WaitAction,
     parse_action,
 )
+from artemis_web.memory.task_memory import TaskMemory
 from artemis_web.memory.transcript import StepRecord, Transcript
 from artemis_web.perception.blocking import (
     BlockPageInfo,
@@ -163,6 +164,7 @@ class FlashRunner:
         vision_mode: str = "off",
         ocr_handler: OcrHandler | None = None,
         finish_checker: FinishChecker | None = None,
+        task_memory: TaskMemory | None = None,
     ) -> None:
         self.driver = driver
         self.llm = llm
@@ -190,6 +192,15 @@ class FlashRunner:
         )
         self._finish_rejections = 0
         self._dialog_event_count = 0
+        self.task_memory = (
+            task_memory
+            if task_memory is not None
+            else (
+                TaskMemory()
+                if settings.ARTEMIS_WEB_TASK_MEMORY
+                else None
+            )
+        )
         self.transcript = Transcript()
         self._last_assertion: dict | None = None
         self._last_targets: list[dict] = []
@@ -315,6 +326,11 @@ class FlashRunner:
                     steps=step_index,
                     error=ErrorType.ANTI_BOT_BLOCKED.value,
                 )
+            if self.task_memory is not None:
+                self.task_memory.reconcile(
+                    snapshot=snapshot,
+                    step_index=step_index,
+                )
             images = await self._build_vision_images(
                 snapshot=snapshot,
                 last_action_name=self._last_action_name,
@@ -416,6 +432,7 @@ class FlashRunner:
                         action=action.model_dump(),
                         status="ok" if status is TaskStatus.SUCCESS else "error",
                         message=action.summary,
+                        memory=action.memory,
                         before_url=snapshot.url,
                         after_url=self.driver.current_url,
                         screenshot_base64=(
@@ -556,6 +573,8 @@ class FlashRunner:
             highlight_active = False
             action_ms = 0
             screenshot_ms = 0
+            result_message = ""
+            skipped = False
             try:
                 if target_element is not None:
                     target = target_element.model_dump()
@@ -577,10 +596,21 @@ class FlashRunner:
                 action_started = time.monotonic()
                 self.driver.reset_feedback_timer()
                 try:
-                    result_message = await self._execute_with_overlay_retry(
+                    skip_message = self._duplicate_skip_message(
                         action=action,
+                        target_element=target_element,
                         snapshot=snapshot,
                     )
+                    if skip_message:
+                        result_message = skip_message
+                        skipped = True
+                    else:
+                        result_message = (
+                            await self._execute_with_overlay_retry(
+                                action=action,
+                                snapshot=snapshot,
+                            )
+                        )
                     step_status = "ok"
                     step_message = result_message or "成功"
                     self._last_error_type = None
@@ -626,6 +656,16 @@ class FlashRunner:
                         "不要重复同一动作）"
                     )
 
+            if self.task_memory is not None:
+                self.task_memory.record_action_result(
+                    action=action,
+                    snapshot=snapshot,
+                    step_index=step_index,
+                    status=step_status,
+                    result_message=result_message,
+                    skipped=skipped,
+                )
+
             timings = {
                 "snapshot_ms": snapshot_ms,
                 "llm_ms": llm_ms,
@@ -639,6 +679,7 @@ class FlashRunner:
                     action=action.model_dump(),
                     status=step_status,
                     message=step_message,
+                    memory=action.memory,
                     before_url=before_url,
                     after_url=self.driver.current_url,
                     target=target,
@@ -670,6 +711,7 @@ class FlashRunner:
             progress_key = (
                 snapshot.url,
                 snapshot.title,
+                snapshot.scroll_signature,
                 tuple(
                     sorted(alert.text for alert in step_alerts)
                 ),
@@ -769,6 +811,13 @@ class FlashRunner:
             transcript_text=self.transcript.compact(),
             last_result=last_result,
             vision_attached=bool(images),
+            task_memory_text=(
+                self.task_memory.format_for_prompt(
+                    page_key=snapshot.url
+                )
+                if self.task_memory is not None
+                else ""
+            ),
         )
         for _ in range(DEFAULT_ACTION_RETRY_TIMES):
             raw_action: dict | None = None
@@ -790,6 +839,22 @@ class FlashRunner:
                     "请只输出一个合法动作 JSON。"
                 )
         return None
+
+    def _duplicate_skip_message(
+        self,
+        *,
+        action: Action,
+        target_element: ElementDescriptor | None,
+        snapshot: PageSnapshot,
+    ) -> str:
+        """返回同字段同值重复写入的跳过说明；不适用时返回空串。"""
+        if self.task_memory is None or target_element is None:
+            return ""
+        return self.task_memory.duplicate_message(
+            action=action,
+            element=target_element,
+            page_key=snapshot.url,
+        )
 
     @staticmethod
     def _action_key(
@@ -824,6 +889,12 @@ class FlashRunner:
             data.get("attribute"),
             data.get("frame_index"),
             data.get("operation"),
+            data.get("direction"),
+            data.get("to"),
+            data.get("delta_x"),
+            data.get("delta_y"),
+            data.get("seconds"),
+            data.get("timeout_ms"),
             steps_key,
         )
 

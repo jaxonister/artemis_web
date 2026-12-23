@@ -11,6 +11,7 @@ def build_step_prompt(
     transcript_text: str,
     last_result: str,
     vision_attached: bool = False,
+    task_memory_text: str = "",
 ) -> str:
     """根据当前快照组装用户提示词。
 
@@ -18,6 +19,7 @@ def build_step_prompt(
     :param snapshot: 当前页面快照。
     :param transcript_text: 历史步骤压缩文本。
     :param last_result: 上一步结果。
+    :param task_memory_text: 任务字段与进度记忆文本。
     :return: 用户提示词。
     """
     return build_user_prompt(
@@ -29,4 +31,5 @@ def build_step_prompt(
         last_result=last_result,
         alerts=snapshot.alerts,
         vision_attached=vision_attached,
+        task_memory_text=task_memory_text,
     )

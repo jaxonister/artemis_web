@@ -20,6 +20,7 @@ def test_settings_defaults(monkeypatch) -> None:
     assert settings.ARTEMIS_WEB_CLOSE_TIMEOUT_SECONDS == 8.0
     assert settings.ARTEMIS_WEB_BLOCK_PAGE_DETECTION is True
     assert settings.ARTEMIS_WEB_FINISH_CHECK is True
+    assert settings.ARTEMIS_WEB_TASK_MEMORY is True
     assert settings.ARTEMIS_WEB_CLI_FORCE_EXIT is True
     assert settings.OCR_MODEL == ""
     assert settings.OCR_TEMPERATURE == 0.0

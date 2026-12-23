@@ -13,6 +13,8 @@ class BaseActionModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = ""
+    # 模型可选输出的进度记忆，仅进入对话历史，不参与动作身份比较与序列化。
+    memory: str = Field(default="", exclude=True)
 
 
 class ClickAction(BaseActionModel):

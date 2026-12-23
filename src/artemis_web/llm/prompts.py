@@ -1,5 +1,9 @@
 """Flash 执行循环的提示词。"""
 
+from artemis_web.config.constants import (
+    DEFAULT_PROMPT_ELEMENT_VALUE_MAX_CHARS,
+    SENSITIVE_FIELD_MARKERS,
+)
 from artemis_web.drivers.types import AlertDescriptor, ElementDescriptor
 
 SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面元素列表，决定下一步动作。
@@ -14,6 +18,14 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
    按错误信息处理或输出 request_human。
 7. 不要重复执行已经失败且没有新信息的动作。
 8. 读取页面信息优先用 read，不要靠猜测。
+9. 输入框元素带 `value="..."` 表示当前已有值；已填字段不要重复 fill/type，
+   需要改值时才覆盖；同字段同值重复写入会被自动跳过。
+10. 每次输出动作可额外带可选 `memory` 字段（1-3 句），记录已确认的关键事实、
+    已填字段、已完成事项或下一步；不要把推测写入 memory，也不要写密码/密钥。
+11. 提示词中的 `<task_memory>` 只作参考：标为已验证的字段当前已填，不要重填；
+    与当前元素列表/read 结果冲突时以当前页面为准，不能拿记忆代替读取确认。
+12. 字段写入后 read 为空或未生效时，换一种交互方式并 read(kind="value") 确认，
+    不要反复使用同一种无效填写方式。
 
 可用动作：
 - 输入：fill（直接设值）、type（逐字输入，触发键盘/输入事件）、clear、focus、
@@ -97,7 +109,7 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
 
 动作格式示例：
 {"action": "click", "ref": "e4", "reason": "点击登录按钮"}
-{"action": "fill", "ref": "e1", "text": "admin", "reason": "填写用户名"}
+{"action": "fill", "ref": "e1", "text": "admin", "memory": "已填写用户名 admin，尚未提交", "reason": "填写用户名"}
 {"action": "type", "ref": "e1", "text": "demo", "clear_first": true, "reason": "逐字输入搜索词"}
 {"action": "press_key", "key": "Enter", "ref": "e1", "reason": "搜索框回车提交"}
 {"action": "click", "ref": "e5", "dialog_text": "Artemis", "reason": "prompt 对话框输入 Artemis"}
@@ -114,6 +126,40 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
 {"action": "assert", "kind": "checked", "ref": "e3", "checked": true, "reason": "确认已勾选"}
 {"action": "finish", "status": "success", "summary": "登录成功"}
 """
+
+
+def _is_sensitive_element(element: ElementDescriptor) -> bool:
+    """判断元素值是否应隐藏。"""
+    if (element.type or "").lower() == "password":
+        return True
+    marker_text = " ".join(
+        (
+            element.label,
+            element.name,
+            element.placeholder,
+            element.test_id,
+        )
+    ).lower()
+    return any(
+        marker.lower() in marker_text
+        for marker in SENSITIVE_FIELD_MARKERS
+    )
+
+
+def _format_element_value(element: ElementDescriptor) -> str:
+    """格式化元素当前值，敏感字段与过长内容做保护。"""
+    value = str(element.value or "")
+    if not value:
+        return ""
+    if element.tag == "textarea" and element.name and value in element.name:
+        return ""
+    if _is_sensitive_element(element):
+        return "***"
+    compact = " ".join(value.split())
+    limit = DEFAULT_PROMPT_ELEMENT_VALUE_MAX_CHARS
+    if len(compact) > limit:
+        compact = compact[: max(0, limit - 1)] + "…"
+    return compact
 
 
 def format_elements(elements: list[ElementDescriptor]) -> str:
@@ -137,6 +183,9 @@ def format_elements(elements: list[ElementDescriptor]) -> str:
                 parts.append(f"class={element.class_name}")
         if element.placeholder:
             parts.append(f'placeholder="{element.placeholder}"')
+        value_text = _format_element_value(element)
+        if value_text:
+            parts.append(f'value="{value_text}"')
         if element.type:
             parts.append(f"type={element.type}")
         if element.href:
@@ -190,6 +239,7 @@ def build_user_prompt(
     last_result: str,
     alerts: list[AlertDescriptor] | None = None,
     vision_attached: bool = False,
+    task_memory_text: str = "",
 ) -> str:
     """组装单步执行提示词。
 
@@ -199,9 +249,17 @@ def build_user_prompt(
     :param elements: 当前元素列表。
     :param transcript_text: 已执行步骤摘要。
     :param last_result: 上一步执行结果。
+    :param task_memory_text: 任务字段与进度记忆文本。
     :return: 用户提示词文本。
     """
     elements_text = format_elements(elements) or "（当前页面没有可用元素）"
+    memory_section = ""
+    if str(task_memory_text or "").strip():
+        memory_section = (
+            "\n<task_memory>\n"
+            f"{str(task_memory_text).strip()}\n"
+            "</task_memory>\n"
+        )
     prefix_parts: list[str] = []
     alerts_text = format_alerts(alerts)
     if alerts_text:
@@ -223,7 +281,7 @@ URL: {url}
 
 可用元素：
 {elements_text}
-
+{memory_section}
 已执行步骤：
 {transcript_text or "（尚未执行任何动作）"}
 

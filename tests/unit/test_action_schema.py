@@ -161,3 +161,20 @@ def test_parse_ocr_actions() -> None:
     )
     assert isinstance(captcha, SolveCaptchaAction)
     assert captcha.input_ref == "e3"
+
+
+def test_parse_action_accepts_optional_memory() -> None:
+    """动作应接受顶层可选 memory 字段，且不进入动作序列化。"""
+    action = parse_action(
+        {
+            "action": "fill",
+            "ref": "e1",
+            "text": "嵌入式",
+            "memory": "已填写需求名称，尚未提交",
+        }
+    )
+    assert isinstance(action, FillAction)
+    assert action.memory == "已填写需求名称，尚未提交"
+    dumped = action.model_dump()
+    assert "memory" not in dumped
+    assert dumped["text"] == "嵌入式"

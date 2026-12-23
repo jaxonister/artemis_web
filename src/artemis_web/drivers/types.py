@@ -73,6 +73,7 @@ class PageSnapshot(BaseModel):
     title: str
     elements: list[ElementDescriptor] = Field(default_factory=list)
     alerts: list[AlertDescriptor] = Field(default_factory=list)
+    scroll_signature: str = ""
     screenshot_base64: str = ""
     screenshot_path: str | None = None
     width: int = 0

@@ -10,6 +10,7 @@ class StepRecord(BaseModel):
     action: dict
     status: str
     message: str = ""
+    memory: str = ""
     before_url: str = ""
     after_url: str = ""
     target: dict = Field(default_factory=dict)

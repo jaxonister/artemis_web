@@ -121,3 +121,81 @@ def test_system_prompt_contains_finish_and_frame_guidance() -> None:
     assert 'read(kind="table")' in SYSTEM_PROMPT
     assert 'tabs(operation="close"' in SYSTEM_PROMPT
     assert "dialog_text" in SYSTEM_PROMPT
+
+
+def test_format_elements_shows_current_value() -> None:
+    """输入框当前值应输出给模型，避免误判为空。"""
+    text = format_elements(
+        [
+            ElementDescriptor(
+                ref="e1",
+                role="textbox",
+                name="请输入功能模块",
+                tag="input",
+                type="text",
+                placeholder="请输入功能模块",
+                value="需求管理",
+            )
+        ]
+    )
+    assert 'value="需求管理"' in text
+
+
+def test_format_elements_masks_password_value() -> None:
+    """密码输入框的值不得在元素列表中暴露。"""
+    text = format_elements(
+        [
+            ElementDescriptor(
+                ref="e1",
+                role="textbox",
+                name="密码",
+                tag="input",
+                type="password",
+                placeholder="密码",
+                value="hogwarts",
+            )
+        ]
+    )
+    assert 'value="***"' in text
+    assert "hogwarts" not in text
+
+
+def test_format_elements_truncates_long_value() -> None:
+    """过长输入值应截断。"""
+    text = format_elements(
+        [
+            ElementDescriptor(
+                ref="e1",
+                role="textbox",
+                name="需求描述",
+                tag="input",
+                type="text",
+                value="很长" * 100,
+            )
+        ]
+    )
+    assert "…" in text
+
+
+def test_build_user_prompt_injects_task_memory() -> None:
+    """任务记忆应注入提示词的 task_memory 区块。"""
+    prompt = build_user_prompt(
+        goal="填表",
+        url="https://x.test",
+        title="表单",
+        elements=[],
+        transcript_text="",
+        last_result="",
+        task_memory_text="当前页面已填字段：\n- 需求名称 = 嵌入式",
+    )
+    assert "<task_memory>" in prompt
+    assert "需求名称 = 嵌入式" in prompt
+    assert "</task_memory>" in prompt
+
+
+def test_system_prompt_contains_memory_guidance() -> None:
+    """系统提示词应说明任务记忆、重复填写跳过与可选 memory 字段。"""
+    assert "<task_memory>" in SYSTEM_PROMPT
+    assert "同字段同值重复写入会被自动跳过" in SYSTEM_PROMPT
+    assert "可选 `memory` 字段" in SYSTEM_PROMPT
+    assert 'value="..."' in SYSTEM_PROMPT

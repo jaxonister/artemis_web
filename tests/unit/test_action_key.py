@@ -2,7 +2,7 @@
 
 from artemis_web.agents.flash.runner import FlashRunner
 from artemis_web.drivers.types import ElementDescriptor
-from artemis_web.llm.schemas import ClickAction, ReadAction
+from artemis_web.llm.schemas import ClickAction, ReadAction, ScrollAction
 
 
 def _element(ref: str, *, name: str = "课程") -> ElementDescriptor:
@@ -68,3 +68,28 @@ def test_action_key_differs_for_different_frames() -> None:
         target_element=None,
     )
     assert first_key != second_key
+
+
+def test_action_key_includes_scroll_parameters() -> None:
+    """不同滚动方向/目标/位移应生成不同动作键。"""
+    first = FlashRunner._action_key(
+        action=ScrollAction(direction="down", delta_y=600),
+        target_element=None,
+    )
+    second = FlashRunner._action_key(
+        action=ScrollAction(direction="down", delta_y=200),
+        target_element=None,
+    )
+    third = FlashRunner._action_key(
+        action=ScrollAction(direction="up", delta_y=600),
+        target_element=None,
+    )
+    fourth = FlashRunner._action_key(
+        action=ScrollAction(to="top"),
+        target_element=None,
+    )
+    fifth = FlashRunner._action_key(
+        action=ScrollAction(to="bottom"),
+        target_element=None,
+    )
+    assert len({first, second, third, fourth, fifth}) == 5

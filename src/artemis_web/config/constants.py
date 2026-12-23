@@ -80,3 +80,20 @@ BLOCK_PAGE_COMBINED_MARKERS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("访问验证", "滑块"), "访问验证滑块"),
     (("验证", "拖动滑块"), "滑块验证"),
 )
+
+# 任务记忆
+DEFAULT_TASK_MEMORY = True
+DEFAULT_TASK_MEMORY_NOTES = 6
+DEFAULT_TASK_MEMORY_ATTEMPTS = 8
+DEFAULT_TASK_MEMORY_VALUE_MAX_CHARS = 120
+DEFAULT_PROMPT_ELEMENT_VALUE_MAX_CHARS = 80
+SENSITIVE_FIELD_MARKERS: tuple[str, ...] = (
+    "密码",
+    "口令",
+    "password",
+    "passwd",
+    "token",
+    "secret",
+    "验证码",
+    "校验码",
+)

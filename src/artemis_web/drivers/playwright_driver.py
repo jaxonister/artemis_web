@@ -433,6 +433,38 @@ class PlaywrightDriver(BaseWebDriver):
         except Exception:  # noqa: BLE001
             return ""
 
+    async def _scroll_signature(self, page: Page) -> str:
+        """返回页面与滚动容器的滚动位置签名。"""
+        try:
+            return str(
+                await page.evaluate(
+                    """() => {
+                      const parts = [];
+                      const doc = document.scrollingElement
+                        || document.documentElement;
+                      if (doc) {
+                        parts.push(
+                          `doc:${Math.round(doc.scrollTop)}:`
+                          + `${Math.round(doc.scrollLeft)}`
+                        );
+                      }
+                      let index = 0;
+                      for (const element of document.querySelectorAll('*')) {
+                        index += 1;
+                        if (element.scrollTop || element.scrollLeft) {
+                          parts.push(
+                            `${index}:${Math.round(element.scrollTop)}:`
+                            + `${Math.round(element.scrollLeft)}`
+                          );
+                        }
+                      }
+                      return parts.join('|');
+                    }"""
+                )
+            )
+        except Exception:  # noqa: BLE001
+            return ""
+
     async def launch(self) -> None:
         """启动浏览器并创建上下文。"""
         self._playwright = await async_playwright().start()
@@ -764,6 +796,7 @@ class PlaywrightDriver(BaseWebDriver):
         self._last_refs = elements
 
         title = await page.title()
+        scroll_signature = await self._scroll_signature(page)
         screenshot_base64 = ""
         if screenshot:
             screenshot_bytes = await page.screenshot()
@@ -775,6 +808,7 @@ class PlaywrightDriver(BaseWebDriver):
             title=title,
             elements=elements,
             alerts=alerts,
+            scroll_signature=scroll_signature,
             screenshot_base64=screenshot_base64,
             width=self._viewport_width,
             height=self._viewport_height,
@@ -2119,15 +2153,89 @@ class PlaywrightDriver(BaseWebDriver):
                     element=element,
                 ):
                     await resolved.locator.evaluate(
-                        "(el, t) => el.scrollTo(0,"
-                        " t === 'top' ? 0 : el.scrollHeight)",
+                        """(el, t) => {
+                          const max = Math.max(
+                            0,
+                            el.scrollHeight - el.clientHeight
+                          );
+                          el.scrollTo(0, t === 'top' ? 0 : max);
+                        }""",
                         to,
                     )
                 return
             with self._action_guard(action_name="滚动页面"):
                 await self.page.evaluate(
-                    "(t) => window.scrollTo(0,"
-                    " t === 'top' ? 0 : document.body.scrollHeight)",
+                    """(t) => {
+                      const isVisible = (el) => {
+                        const style = window.getComputedStyle(el);
+                        if (
+                          style.display === 'none'
+                          || style.visibility === 'hidden'
+                        ) {
+                          return false;
+                        }
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0;
+                      };
+                      const isScrollable = (el) => {
+                        if (!isVisible(el)) return false;
+                        if (
+                          el.scrollHeight <= el.clientHeight + 1
+                          && el.scrollWidth <= el.clientWidth + 1
+                        ) {
+                          return false;
+                        }
+                        const style = window.getComputedStyle(el);
+                        const overflowY = style.overflowY;
+                        const overflowX = style.overflowX;
+                        const canY = (
+                          overflowY === 'auto'
+                          || overflowY === 'scroll'
+                          || overflowY === 'overlay'
+                          || overflowY === 'hidden'
+                        ) && el.scrollHeight > el.clientHeight + 1;
+                        const canX = (
+                          overflowX === 'auto'
+                          || overflowX === 'scroll'
+                          || overflowX === 'overlay'
+                          || overflowX === 'hidden'
+                        ) && el.scrollWidth > el.clientWidth + 1;
+                        return canY || canX;
+                      };
+                      const scrollToEdge = (target) => {
+                        const maxY = Math.max(
+                          0,
+                          target.scrollHeight - target.clientHeight
+                        );
+                        target.scrollTo(0, t === 'top' ? 0 : maxY);
+                      };
+                      const doc = document.scrollingElement
+                        || document.documentElement;
+                      const docScrollable = Boolean(
+                        doc && doc.scrollHeight > doc.clientHeight + 1
+                      );
+                      const candidates = Array.from(
+                        document.querySelectorAll('*')
+                      ).filter(
+                        (el) => (
+                          el !== document.documentElement
+                          && el !== document.body
+                          && isScrollable(el)
+                        )
+                      );
+                      candidates.sort((a, b) => (
+                        (b.clientWidth * b.clientHeight)
+                        - (a.clientWidth * a.clientHeight)
+                      ));
+                      if (candidates.length > 0) {
+                        scrollToEdge(candidates[0]);
+                      }
+                      if (docScrollable || candidates.length === 0) {
+                        if (doc) {
+                          window.scrollTo(0, t === 'top' ? 0 : doc.scrollHeight);
+                        }
+                      }
+                    }""",
                     to,
                 )
             return
