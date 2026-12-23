@@ -24,6 +24,7 @@ ARTEMIS Web 是一套基于 Playwright 的 AI Web 自动化引擎。用自然语
 - [产物与报告](#产物与报告)
 - [测试代码生成与回放](#测试代码生成与回放)
 - [常见问题](#常见问题)
+- [文档](#文档)
 - [项目结构](#项目结构)
 - [开发与测试](#开发与测试)
 - [贡献与安全](#贡献与安全)
@@ -336,6 +337,20 @@ artemis-web replay <task_id> --headed
   `<ARTEMIS_WEB_CUSTOM_JS_DIR>/custom_extractor.js` 存在。
 - **进程退出或浏览器关闭异常**：参考 `.env.example` 与
   `src/artemis_web/config/settings.py` 中的超时配置；CLI 默认在写完报告后强制退出。
+
+## 文档
+
+完整文档位于 [`docs/zh-CN/`](docs/zh-CN/README.md)：
+
+- [入门](docs/zh-CN/README.md#入门)
+- [使用指南](docs/zh-CN/README.md#使用指南)
+- [参考](docs/zh-CN/README.md#参考)
+- [开发](docs/zh-CN/README.md#开发)
+
+英文文档：[`docs/`](docs/README.md)。
+
+项目文档：[贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) ·
+[行为准则](CODE_OF_CONDUCT.md) · [变更日志](CHANGELOG.md)。
 
 ## 项目结构
 

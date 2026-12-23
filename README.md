@@ -26,6 +26,7 @@ test code.
 - [Outputs and Reports](#outputs-and-reports)
 - [Test Generation and Replay](#test-generation-and-replay)
 - [Troubleshooting](#troubleshooting)
+- [Documentation](#documentation)
 - [Project Structure](#project-structure)
 - [Development and Testing](#development-and-testing)
 - [Contributing and Security](#contributing-and-security)
@@ -355,6 +356,20 @@ Replay stops at the first failed step and reports its step number.
 - **Browser shutdown or hanging processes** — see the timeout settings in
   `.env.example` and `src/artemis_web/config/settings.py`; the CLI force-exits
   after writing the report by default.
+
+## Documentation
+
+Full documentation is available in [`docs/`](docs/README.md):
+
+- [Getting Started](docs/README.md#getting-started)
+- [User Guide](docs/README.md#user-guide)
+- [Reference](docs/README.md#reference)
+- [Development](docs/README.md#development)
+
+Chinese documentation: [`docs/zh-CN/`](docs/zh-CN/README.md).
+
+Project documents: [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) ·
+[Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md).
 
 ## Project Structure
 
