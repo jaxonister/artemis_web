@@ -26,7 +26,6 @@ test code.
 - [Outputs and Reports](#outputs-and-reports)
 - [Test Generation and Replay](#test-generation-and-replay)
 - [Troubleshooting](#troubleshooting)
-- [Documentation](#documentation)
 - [Project Structure](#project-structure)
 - [Development and Testing](#development-and-testing)
 - [Contributing and Security](#contributing-and-security)
@@ -240,8 +239,7 @@ Main MCP tools:
 - `web_list_tasks` / `web_diagnose`
 - `web_resume_task` for human takeover
 
-Restart the MCP Server after changing `.env` or MCP configuration. See
-[MCP Interface](doc/MCP接口.md) for the complete tool reference.
+Restart the MCP Server after changing `.env` or MCP configuration.
 
 ## Configuration
 
@@ -266,7 +264,8 @@ The main configuration lives in `.env` (see `.env.example`):
 | `ARTEMIS_WEB_TRACE_MODE` | `actions` | `full` / `actions` / `off` |
 | `ARTEMIS_WEB_VIDEO_ENABLED` | `true` | Record browser video |
 
-The full list is documented in [Configuration and Logging](doc/配置与日志.md).
+The full list is available in `.env.example` and
+`src/artemis_web/config/settings.py`.
 
 Custom JS extractor:
 
@@ -276,7 +275,7 @@ cp filters/custom_extractor.example.js filters/custom_extractor.js
 ```
 
 Then set `ARTEMIS_WEB_CUSTOM_JS_ENABLED=true` in `.env`. The file must return
-the fixed element contract; see [Page Perception and Filtering](doc/页面感知与过滤.md).
+the fixed element contract; see `filters/README.md` for details.
 
 ## Task Memory and Form Handling
 
@@ -354,23 +353,8 @@ Replay stops at the first failed step and reports its step number.
   `ARTEMIS_WEB_CUSTOM_JS_ENABLED=true` and the file exists at
   `<ARTEMIS_WEB_CUSTOM_JS_DIR>/custom_extractor.js`.
 - **Browser shutdown or hanging processes** — see the timeout settings in
-  [Configuration and Logging](doc/配置与日志.md); the CLI force-exits after writing
-  the report by default.
-
-## Documentation
-
-The detailed documentation is currently written in Chinese:
-
-- [System Design](doc/系统设计.md)
-- [Configuration and Logging](doc/配置与日志.md)
-- [Browser Driver](doc/浏览器驱动.md)
-- [Page Perception and Filtering](doc/页面感知与过滤.md)
-- [Element Operations](doc/元素操作.md)
-- [Flash Execution Engine](doc/Flash执行引擎.md)
-- [Trace and Reports](doc/Trace与报告.md)
-- [Test Code Generation](doc/测试代码生成.md)
-- [MCP Interface](doc/MCP接口.md)
-- [CLI Usage](doc/CLI使用.md)
+  `.env.example` and `src/artemis_web/config/settings.py`; the CLI force-exits
+  after writing the report by default.
 
 ## Project Structure
 
@@ -414,7 +398,7 @@ Guidelines:
 - Do not commit `.env` or API keys.
 - `traces/`, `logs/`, and `tests/generated/` are runtime artifacts and are not
   part of the offline test collection.
-- Update the relevant document under `doc/` when behavior changes.
+- Update `README.md` / `README.zh-CN.md` when user-facing behavior changes.
 - Use Simplified Chinese for commit messages in the form `type: description`.
 
 ## Contributing and Security

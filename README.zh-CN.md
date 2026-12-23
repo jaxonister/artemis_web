@@ -24,7 +24,6 @@ ARTEMIS Web 是一套基于 Playwright 的 AI Web 自动化引擎。用自然语
 - [产物与报告](#产物与报告)
 - [测试代码生成与回放](#测试代码生成与回放)
 - [常见问题](#常见问题)
-- [文档](#文档)
 - [项目结构](#项目结构)
 - [开发与测试](#开发与测试)
 - [贡献与安全](#贡献与安全)
@@ -229,8 +228,7 @@ IDE 配置示例（将 `<path-to-artemis-web>` 替换为环境中的 `artemis-we
 - `web_list_tasks` / `web_diagnose`
 - `web_resume_task`（人工接管恢复）
 
-修改 `.env` 或 MCP 配置后需要重启 MCP Server。完整工具列表见
-[MCP 接口](doc/MCP接口.md)。
+修改 `.env` 或 MCP 配置后需要重启 MCP Server。
 
 ## 配置
 
@@ -255,7 +253,7 @@ IDE 配置示例（将 `<path-to-artemis-web>` 替换为环境中的 `artemis-we
 | `ARTEMIS_WEB_TRACE_MODE` | `actions` | `full` / `actions` / `off` |
 | `ARTEMIS_WEB_VIDEO_ENABLED` | `true` | 是否录制浏览器视频 |
 
-完整配置说明见 [配置与日志](doc/配置与日志.md)。
+完整配置说明见 `.env.example` 与 `src/artemis_web/config/settings.py`。
 
 自定义 JS 提取器：
 
@@ -265,7 +263,7 @@ cp filters/custom_extractor.example.js filters/custom_extractor.js
 ```
 
 然后在 `.env` 中设置 `ARTEMIS_WEB_CUSTOM_JS_ENABLED=true`。文件必须返回固定
-元素契约，详见 [页面感知与过滤](doc/页面感知与过滤.md)。
+元素契约，详见 `filters/README.md`。
 
 ## 任务记忆与表单处理
 
@@ -336,21 +334,8 @@ artemis-web replay <task_id> --headed
   `request_human`；CLI 会在人工处理完成后等待回车继续。
 - **自定义 JS 未生效**：确认 `ARTEMIS_WEB_CUSTOM_JS_ENABLED=true`，且
   `<ARTEMIS_WEB_CUSTOM_JS_DIR>/custom_extractor.js` 存在。
-- **进程退出或浏览器关闭异常**：参考 [配置与日志](doc/配置与日志.md) 中的超时
-  配置；CLI 默认在写完报告后强制退出。
-
-## 文档
-
-- [系统设计](doc/系统设计.md)
-- [配置与日志](doc/配置与日志.md)
-- [浏览器驱动](doc/浏览器驱动.md)
-- [页面感知与过滤](doc/页面感知与过滤.md)
-- [元素操作](doc/元素操作.md)
-- [Flash 执行引擎](doc/Flash执行引擎.md)
-- [Trace 与报告](doc/Trace与报告.md)
-- [测试代码生成](doc/测试代码生成.md)
-- [MCP 接口](doc/MCP接口.md)
-- [CLI 使用](doc/CLI使用.md)
+- **进程退出或浏览器关闭异常**：参考 `.env.example` 与
+  `src/artemis_web/config/settings.py` 中的超时配置；CLI 默认在写完报告后强制退出。
 
 ## 项目结构
 
@@ -393,7 +378,7 @@ pytest tests/integration/test_ceshiren_live.py -v -s
 
 - 不要提交 `.env` 或 API Key。
 - `traces/`、`logs/` 与 `tests/generated/` 是运行产物，不参与离线测试收集。
-- 行为变更时同步更新 `doc/` 下对应文档。
+- 行为变更时同步更新 `README.md` / `README.zh-CN.md`。
 - Commit 信息使用简体中文，格式为 `类型: 描述`。
 
 ## 贡献与安全
