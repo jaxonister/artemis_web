@@ -1,8 +1,8 @@
 """多级元素定位解析。
 
 优先级：test_id → role 精确 → role 模糊 → label → placeholder → text → css。
-解析在元素所属 frame 内进行；多命中时用该元素的唯一 CSS 路径消歧，
-仍无法唯一确定才报歧义。
+解析在元素所属 frame 内进行；多命中时先按可见性过滤，再用该元素的
+唯一 CSS 路径消歧，仍无法唯一确定才报歧义。
 """
 
 from dataclasses import dataclass
@@ -131,6 +131,17 @@ class LocatorResolver:
             except Exception:  # noqa: BLE001
                 continue
             if count > 1:
+                visible_indexes = await self._visible_indexes(
+                    locator,
+                    count,
+                )
+                if len(visible_indexes) == 1:
+                    return ResolvedLocator(
+                        locator=locator.nth(visible_indexes[0]),
+                        strategy=f"{strategy}_visible",
+                        count=1,
+                        frame_index=element.frame_index,
+                    )
                 disambiguated = await self._disambiguate(
                     element=element,
                     frame=frame,
@@ -178,6 +189,21 @@ class LocatorResolver:
             ),
             suggestions=await self._suggestions(frame, element),
         )
+
+    @staticmethod
+    async def _visible_indexes(
+        locator: Locator,
+        count: int,
+    ) -> list[int]:
+        """返回多命中中可见元素的序号。"""
+        indexes: list[int] = []
+        for index in range(count):
+            try:
+                if await locator.nth(index).is_visible():
+                    indexes.append(index)
+            except Exception:  # noqa: BLE001
+                continue
+        return indexes
 
     async def _disambiguate(
         self,
@@ -229,7 +255,15 @@ class LocatorResolver:
             aria_label = (await locator.get_attribute("aria-label")) or ""
         except Exception:  # noqa: BLE001
             aria_label = ""
-        actual = aria_label.strip() or text
+        try:
+            placeholder = (await locator.get_attribute("placeholder")) or ""
+        except Exception:  # noqa: BLE001
+            placeholder = ""
+        actual = (
+            aria_label.strip()
+            or text.strip()
+            or placeholder.strip()
+        )
         return bool(actual) and (
             actual == element.name or element.name in actual
         )

@@ -2,7 +2,7 @@
 
 from artemis_web.agents.flash.runner import FlashRunner
 from artemis_web.drivers.types import ElementDescriptor
-from artemis_web.llm.schemas import ClickAction
+from artemis_web.llm.schemas import ClickAction, ReadAction
 
 
 def _element(ref: str, *, name: str = "课程") -> ElementDescriptor:
@@ -55,3 +55,16 @@ def test_action_key_without_target() -> None:
         target_element=None,
     )
     assert key[1] is None
+
+
+def test_action_key_differs_for_different_frames() -> None:
+    """读取不同 frame 应视为不同动作，避免误判无进展。"""
+    first_key = FlashRunner._action_key(
+        action=ReadAction(kind="text", frame_index=1),
+        target_element=None,
+    )
+    second_key = FlashRunner._action_key(
+        action=ReadAction(kind="text", frame_index=2),
+        target_element=None,
+    )
+    assert first_key != second_key

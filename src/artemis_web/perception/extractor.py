@@ -49,6 +49,7 @@ def is_interactive_element(element: ElementDescriptor) -> bool:
     return (
         element.tag in _INTERACTIVE_TAGS
         or element.role in _INTERACTIVE_ROLES
+        or element.is_draggable
     )
 
 

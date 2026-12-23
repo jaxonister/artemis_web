@@ -5,7 +5,7 @@ import base64
 import json
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -134,6 +134,39 @@ _FIND_CAPTCHA_IMAGE_JS = """
 }
 """
 
+_TABLE_TEXT_JS = """
+() => {
+  const isVisible = (element) => {
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const tables = Array.from(
+    document.querySelectorAll('table, [role="table"], [role="grid"]')
+  ).filter(isVisible);
+  const lines = [];
+  for (const table of tables) {
+    const rows = table.querySelectorAll(
+      'tr, [role="row"], .oxd-table-row, [class*="table-row"]'
+    );
+    for (const row of rows) {
+      const cells = row.querySelectorAll(
+        'th, td, [role="cell"], [role="gridcell"],'
+        + ' [role="columnheader"], .oxd-table-cell,'
+        + ' [class*="table-cell"]'
+      );
+      const texts = Array.from(cells)
+        .map((cell) => (cell.innerText || '').replace(/\\s+/g, ' ').trim())
+        .filter(Boolean);
+      if (texts.length) lines.push(texts.join(' | '));
+    }
+  }
+  return lines.join('\\n');
+}
+"""
+
 _DISMISS_OVERLAYS_JS = """
 async ({maxCount}) => {
   const overlaySelector = '[role="dialog"],[aria-modal="true"],'
@@ -245,6 +278,8 @@ class PlaywrightDriver(BaseWebDriver):
         self._last_resolution_strategy: str | None = None
         self._last_refs: list[ElementDescriptor] = []
         self._dialog_messages: list[str] = []
+        self._dialog_events: list[dict] = []
+        self._pending_dialog_text: str | None = None
         self._alert_extractor = AlertExtractor()
         self._last_alerts: list[AlertDescriptor] = []
         self._page_switch_token = 0
@@ -309,6 +344,11 @@ class PlaywrightDriver(BaseWebDriver):
     def dialog_messages(self) -> list[str]:
         """已自动处理的弹窗消息。"""
         return list(self._dialog_messages)
+
+    @property
+    def dialog_events(self) -> list[dict]:
+        """已处理的对话框类型与消息。"""
+        return list(self._dialog_events)
 
     @property
     def last_alerts(self) -> list[AlertDescriptor]:
@@ -473,15 +513,22 @@ class PlaywrightDriver(BaseWebDriver):
         if video is not None:
             self._page_videos.append((page, video))
 
-    async def _write_video_manifest(self) -> None:
+    async def _write_video_manifest(
+        self,
+        *,
+        page_urls: dict[int, str] | None = None,
+        active_page_id: int | None = None,
+    ) -> None:
         """写入录屏清单，标记当前活动页面对应的录屏。
 
         Playwright 为每个标签页单独录制视频；报告需要知道哪一个是
         当前活动页，否则多标签页任务会展示最早（通常是旧页面）的录屏。
+        关闭上下文前先缓存页面 URL，避免上下文关闭后无法读取。
         """
         if self._video_dir is None or not self._page_videos:
             return
         entries: list[dict] = []
+        urls = page_urls or {}
         for page, video in self._page_videos:
             try:
                 path = Path(await video.path())
@@ -492,15 +539,22 @@ class PlaywrightDriver(BaseWebDriver):
                 relative = path.resolve().relative_to(video_parent)
             except ValueError:
                 relative = Path(path.name)
-            try:
-                url = page.url
-            except Exception:  # noqa: BLE001
-                url = ""
+            if page_urls is not None:
+                url = urls.get(id(video), "")
+            else:
+                try:
+                    url = page.url
+                except Exception:  # noqa: BLE001
+                    url = ""
+            if active_page_id is not None:
+                is_active = id(page) == active_page_id
+            else:
+                is_active = page is self._page
             entries.append(
                 {
                     "file": str(relative).replace("\\", "/"),
                     "url": url,
-                    "is_active": page is self._page,
+                    "is_active": is_active,
                 }
             )
         if not entries:
@@ -519,28 +573,100 @@ class PlaywrightDriver(BaseWebDriver):
             logger.warning("写入录屏清单失败：{}", error)
 
     def _on_dialog(self, dialog) -> None:
-        """默认接受弹窗并记录消息。"""
+        """接受弹窗并记录消息；prompt 可携带待输入文本。"""
         self._dialog_messages.append(dialog.message)
-        asyncio.create_task(dialog.accept())
+        self._dialog_events.append(
+            {"type": dialog.type, "message": dialog.message}
+        )
+        prompt_text = self._pending_dialog_text
+        self._pending_dialog_text = None
+        if dialog.type == "prompt" and prompt_text is not None:
+            asyncio.create_task(dialog.accept(prompt_text))
+        else:
+            asyncio.create_task(dialog.accept())
+
+    @staticmethod
+    async def _close_step(
+        name: str,
+        awaitable: Awaitable[Any],
+        timeout_seconds: float,
+    ) -> None:
+        """执行关闭步骤，超时后放弃等待，避免进程被挂起的协程拖住。"""
+        task = asyncio.create_task(awaitable)
+        done, pending = await asyncio.wait(
+            {task},
+            timeout=timeout_seconds,
+        )
+        if pending:
+            task.cancel()
+            logger.warning(
+                "关闭步骤超时：{}（{} 秒），已放弃等待",
+                name,
+                timeout_seconds,
+            )
+            return
+        try:
+            task.result()
+        except Exception as error:  # noqa: BLE001
+            logger.warning("关闭步骤失败：{}：{}", name, error)
 
     async def close(self) -> None:
-        """停止 trace 并关闭浏览器。"""
+        """停止 trace 并关闭浏览器。
+
+        先关闭上下文再读取录屏路径；每一步都有超时保护，
+        避免活动页面或视频收尾导致调用进程长时间挂起。
+        """
         for task in list(self._page_switch_tasks):
             task.cancel()
         self._page_switch_tasks.clear()
+        close_timeout = settings.ARTEMIS_WEB_CLOSE_TIMEOUT_SECONDS
+        page_urls: dict[int, str] = {}
+        for page, video in self._page_videos:
+            try:
+                page_urls[id(video)] = page.url
+            except Exception:  # noqa: BLE001
+                page_urls[id(video)] = ""
+        active_page_id = id(self._page) if self._page is not None else None
         if self._is_tracing:
-            await self.stop_trace()
-        await self._write_video_manifest()
+            await self._close_step(
+                "停止 trace",
+                self.stop_trace(),
+                close_timeout,
+            )
         if self._context is not None:
-            await self._context.close()
+            context = self._context
             self._context = None
+            await self._close_step(
+                "关闭浏览器上下文",
+                context.close(),
+                close_timeout,
+            )
+        await self._close_step(
+            "写入录屏清单",
+            self._write_video_manifest(
+                page_urls=page_urls,
+                active_page_id=active_page_id,
+            ),
+            close_timeout,
+        )
         if self._browser is not None:
-            await self._browser.close()
+            browser = self._browser
             self._browser = None
+            await self._close_step(
+                "关闭浏览器",
+                browser.close(),
+                close_timeout,
+            )
         if self._playwright is not None:
-            await self._playwright.stop()
+            playwright = self._playwright
             self._playwright = None
+            await self._close_step(
+                "停止 Playwright",
+                playwright.stop(),
+                close_timeout,
+            )
         self._page = None
+
 
     async def navigate(self, url: str) -> None:
         """导航到指定 URL。"""
@@ -985,13 +1111,15 @@ class PlaywrightDriver(BaseWebDriver):
         force: bool = False,
         allow_coordinate: bool | None = None,
         wait_feedback: bool = True,
+        dialog_text: str | None = None,
     ) -> None:
         """点击元素。
 
         坐标兜底默认只在描述符 ``allows_coordinate_fallback`` 为真（canvas）时启用。
         普通点击使用较短的反馈等待并支持 DOM 变化提前结束；提交类按钮
-        仍等待完整反馈超时。
+        仍等待完整反馈超时。``dialog_text`` 用于点击后触发的 prompt 对话框。
         """
+        self._pending_dialog_text = dialog_text
         coordinate_allowed = (
             element.allows_coordinate_fallback
             if allow_coordinate is None
@@ -1084,10 +1212,27 @@ class PlaywrightDriver(BaseWebDriver):
                 ),
             )
         try:
-            await resolved.locator.fill(
-                text,
-                timeout=self._action_timeout_ms,
-            )
+            input_type = (
+                await resolved.locator.get_attribute("type") or ""
+            ).lower()
+            if input_type == "range":
+                await resolved.locator.evaluate(
+                    """(element, value) => {
+                        element.value = String(value);
+                        element.dispatchEvent(
+                            new Event('input', {bubbles: true})
+                        );
+                        element.dispatchEvent(
+                            new Event('change', {bubbles: true})
+                        );
+                    }""",
+                    text,
+                )
+            else:
+                await resolved.locator.fill(
+                    text,
+                    timeout=self._action_timeout_ms,
+                )
             if submit:
                 await resolved.locator.press(
                     "Enter",
@@ -1518,8 +1663,15 @@ class PlaywrightDriver(BaseWebDriver):
         kind: str,
         element: ElementDescriptor | None = None,
         attribute: str | None = None,
+        frame_index: int | None = None,
     ) -> str:
-        """读取页面或元素信息。"""
+        """读取页面或元素信息。
+
+        :param kind: 读取类型。
+        :param element: 目标元素；页面级读取时为空。
+        :param attribute: 读取属性名。
+        :param frame_index: 读取 iframe 正文/表格时的 frame 序号。
+        """
         if kind == "title":
             return await self.page.title()
         if kind == "url":
@@ -1532,19 +1684,41 @@ class PlaywrightDriver(BaseWebDriver):
                 f"[{alert.level}] {alert.text}" for alert in alerts
             )
         if kind == "text" and element is None:
+            frame = (
+                self._frame_by_index(frame_index)
+                if frame_index is not None
+                else self.page.main_frame
+            )
             with self._action_guard(action_name="读取页面正文"):
-                page_text = await self.page.evaluate(
+                page_text = await frame.evaluate(
                     """() => {
-                      const modal = document.querySelector(
+                      const candidates = Array.from(document.querySelectorAll(
                         '.modal-outer-container, [role="dialog"],'
                         + ' [aria-modal="true"], dialog[open]'
-                      );
+                      ));
+                      const modal = candidates.find((element) => {
+                        const style = window.getComputedStyle(element);
+                        const rect = element.getBoundingClientRect();
+                        return rect.width > 0 && rect.height > 0
+                          && style.display !== 'none'
+                          && style.visibility !== 'hidden'
+                          && (element.innerText || '').trim();
+                      });
                       return (
                         modal ? modal.innerText : document.body.innerText
                       ) || "";
                     }"""
                 )
-            return str(page_text)[:4000]
+            return str(page_text)[:10000]
+        if kind == "table":
+            frame = (
+                self._frame_by_index(frame_index)
+                if frame_index is not None
+                else self.page.main_frame
+            )
+            with self._action_guard(action_name="读取表格"):
+                table_text = await frame.evaluate(_TABLE_TEXT_JS)
+            return str(table_text)[:6000]
         if element is None:
             if kind == "count":
                 return str(await self.page.locator("body *").count())

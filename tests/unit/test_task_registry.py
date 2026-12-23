@@ -1,16 +1,59 @@
 """任务注册表与人机协同单元测试。"""
 
+import asyncio
+import time
 from pathlib import Path
 
 import pytest
 
 from artemis_web.config.settings import settings
+from artemis_web.drivers.playwright_driver import PlaywrightDriver
 from artemis_web.runtime.human_handoff import HumanHandoff
 from artemis_web.runtime.sessions import resolve_browser_options
 from artemis_web.runtime.task_registry import TaskRegistry
 from artemis_web.trace.store import TraceStore
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "demo_site"
+
+
+class SlowLlm:
+    """用于验证任务硬超时的假模型。"""
+
+    async def complete_json(self, **kwargs) -> dict:
+        await asyncio.sleep(10)
+        return {"action": "finish", "status": "success", "summary": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_task_hard_timeout_returns_failed(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """单步卡住时也必须在任务超时后结束，不能无限挂起。"""
+    monkeypatch.setattr(settings, "TASK_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(
+        "artemis_web.runtime.task_registry.DEFAULT_TASK_TIMEOUT_GRACE_SECONDS",
+        0.2,
+    )
+
+    def factory(*, task_id: str, human_takeover: bool) -> PlaywrightDriver:
+        return PlaywrightDriver(headless=True, timeout_ms=3000)
+
+    registry = TaskRegistry(store=TraceStore(tmp_path / "traces"))
+    started = time.monotonic()
+    task_id = await registry.start(
+        goal="x",
+        human_takeover=False,
+        llm=SlowLlm(),
+        driver_factory=factory,
+        headless=True,
+    )
+    await registry.wait(task_id)
+    elapsed = time.monotonic() - started
+    status = registry.get(task_id)
+    assert status["status"] == "failed"
+    assert status.get("error") == "timeout"
+    assert elapsed < 5
 
 
 @pytest.mark.asyncio

@@ -5,10 +5,14 @@
 
 import asyncio
 import base64
+import time
 from typing import Callable
 
 from artemis_web.agents.flash.runner import FlashRunner, JsonLLM, RunResult
-from artemis_web.config.constants import DEFAULT_TASK_MAX_STEPS
+from artemis_web.config.constants import (
+    DEFAULT_TASK_MAX_STEPS,
+    DEFAULT_TASK_TIMEOUT_GRACE_SECONDS,
+)
 from artemis_web.config.settings import settings
 from artemis_web.constants import ErrorType, TaskStatus
 from artemis_web.drivers.playwright_driver import PlaywrightDriver
@@ -136,6 +140,7 @@ class TaskRegistry:
                 driver=driver,
                 llm=llm,
                 max_steps=max_steps or DEFAULT_TASK_MAX_STEPS,
+                task_timeout_seconds=settings.TASK_TIMEOUT_SECONDS,
                 task_id=task_id,
                 trace_dir=self._store.task_dir(task_id),
                 human_handler=self._human_handoff,
@@ -143,7 +148,37 @@ class TaskRegistry:
                 vision_mode=settings.ARTEMIS_WEB_VISION_MODE,
             )
             self._runners[task_id] = runner
-            result = await runner.run(goal=goal)
+            try:
+                result = await asyncio.wait_for(
+                    runner.run(goal=goal),
+                    timeout=(
+                        settings.TASK_TIMEOUT_SECONDS
+                        + DEFAULT_TASK_TIMEOUT_GRACE_SECONDS
+                    ),
+                )
+            except asyncio.TimeoutError:
+                finished_at = time.time()
+                result = RunResult(
+                    task_id=task_id,
+                    status=TaskStatus.FAILED,
+                    summary="任务执行超时",
+                    steps=len(runner.transcript.steps),
+                    error="timeout",
+                    trace_dir=self._store.task_dir(task_id),
+                    started_at=runner.started_at,
+                    finished_at=finished_at,
+                    duration_ms=(
+                        int((finished_at - runner.started_at) * 1000)
+                        if runner.started_at
+                        else 0
+                    ),
+                    model=settings.OPENAI_MODEL,
+                    browser_engine=settings.BROWSER_ENGINE,
+                    headless=driver.is_headless,
+                )
+                recorder.finalize(result=result)
+                self._results[task_id] = result
+                return
             result.model = settings.OPENAI_MODEL
             result.browser_engine = settings.BROWSER_ENGINE
             result.headless = driver.is_headless

@@ -16,6 +16,8 @@ ACTION_LABELS = {
     "click_sequence": "连续点击",
     "batch": "批量操作",
     "dismiss_overlays": "关闭弹窗",
+    "block_page": "反爬拦截",
+    "finish_check": "完成校验",
     "ocr": "图片文字识别",
     "solve_captcha": "识别并填入",
     "hover": "悬停",
@@ -41,6 +43,7 @@ ACTION_LABELS = {
 STATUS_LABELS = {
     "ok": "成功",
     "error": "失败",
+    "intercepted": "校验拦截",
     "waiting": "等待人工",
     "SUCCESS": "成功",
     "FAILED": "失败",

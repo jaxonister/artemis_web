@@ -13,6 +13,10 @@ DEFAULT_VIEWPORT_HEIGHT = 800
 # 0 表示不限制步数，任务执行到 finish 或触发保护
 DEFAULT_TASK_MAX_STEPS = 0
 DEFAULT_TASK_TIMEOUT_SECONDS = 600
+DEFAULT_TASK_TIMEOUT_GRACE_SECONDS = 5.0
+DEFAULT_FINISH_CHECK = True
+DEFAULT_FINISH_CHECK_MAX_REJECTIONS = 3
+DEFAULT_CLI_FORCE_EXIT = True
 DEFAULT_ACTION_RETRY_TIMES = 3
 DEFAULT_REPEATED_ACTION_LIMIT = 3
 DEFAULT_RECENT_STEPS = 5
@@ -27,6 +31,7 @@ CUSTOM_JS_FILENAME = "custom_extractor.js"
 DEFAULT_HUMAN_HANDOFF_TIMEOUT_SECONDS = 300
 DEFAULT_VERIFY_TIMEOUT_SECONDS = 300
 DEFAULT_ACTION_TIMEOUT_MS = 5000
+DEFAULT_DRIVER_CLOSE_TIMEOUT_SECONDS = 8.0
 DEFAULT_FEEDBACK_TIMEOUT_MS = 3000
 DEFAULT_STAGNATION_STEPS = 3
 DEFAULT_VISION_MODE = "off"
@@ -35,6 +40,7 @@ DEFAULT_TRACE_MODE = "actions"
 DEFAULT_CLICK_FEEDBACK_TIMEOUT_MS = 800
 DEFAULT_VIDEO_ENABLED = True
 DEFAULT_AUTO_DISMISS_OVERLAYS = False
+DEFAULT_BLOCK_PAGE_DETECTION = True
 DEFAULT_MAX_INTERACTIVE_ELEMENTS = 150
 DEFAULT_MAX_TEXT_ELEMENTS = 100
 DEFAULT_MAX_ELEMENTS = (
@@ -51,3 +57,26 @@ DEFAULT_NEW_PAGE_SETTLE_MS = 300
 
 # 页面提示提取
 DEFAULT_MAX_ALERTS_PER_FRAME = 6
+
+# 反爬/安全验证页面识别：只匹配明确标记，避免普通登录页误判
+BLOCK_PAGE_TEXT_MARKERS: tuple[tuple[str, str], ...] = (
+    ("whaleguard blockid", "Whaleguard 反爬"),
+    ("baidu security verification", "百度安全验证"),
+    ("百度安全验证", "百度安全验证"),
+    ("verify you are human", "人机验证"),
+    ("unusual traffic", "异常流量验证"),
+    ("访问过于频繁", "访问频率限制"),
+    ("内容太火爆了", "访问频率限制"),
+    ("risk_handler", "风控拦截"),
+    ("please wait while your request is being verified", "Cloudflare 验证"),
+    ("checking your browser", "Cloudflare 验证"),
+    ("just a moment...", "Cloudflare 验证"),
+    ("当前访问疑似为机器人", "机器人校验"),
+    ("请完成安全验证", "安全验证"),
+)
+BLOCK_PAGE_COMBINED_MARKERS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("当前页面异常", "请刷新或切换账户"), "访问频率限制"),
+    (("安全验证", "滑块"), "安全验证滑块"),
+    (("访问验证", "滑块"), "访问验证滑块"),
+    (("验证", "拖动滑块"), "滑块验证"),
+)

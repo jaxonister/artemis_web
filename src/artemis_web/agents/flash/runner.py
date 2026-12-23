@@ -14,8 +14,13 @@ from typing import Any, Protocol
 from pydantic import BaseModel
 
 from artemis_web.agents.flash.context import build_step_prompt
+from artemis_web.agents.flash.finish_checker import (
+    FinishChecker,
+    FinishVerdict,
+)
 from artemis_web.config.constants import (
     DEFAULT_ACTION_RETRY_TIMES,
+    DEFAULT_FINISH_CHECK_MAX_REJECTIONS,
     DEFAULT_HUMAN_HANDOFF_TIMEOUT_SECONDS,
     DEFAULT_REPEATED_ACTION_LIMIT,
     DEFAULT_STAGNATION_STEPS,
@@ -68,6 +73,11 @@ from artemis_web.llm.schemas import (
     parse_action,
 )
 from artemis_web.memory.transcript import StepRecord, Transcript
+from artemis_web.perception.blocking import (
+    BlockPageInfo,
+    detect_block_page,
+    snapshot_text,
+)
 from artemis_web.perception.ocr import (
     ModelOcr,
     OcrError,
@@ -152,6 +162,7 @@ class FlashRunner:
         stagnation_steps: int = DEFAULT_STAGNATION_STEPS,
         vision_mode: str = "off",
         ocr_handler: OcrHandler | None = None,
+        finish_checker: FinishChecker | None = None,
     ) -> None:
         self.driver = driver
         self.llm = llm
@@ -168,6 +179,17 @@ class FlashRunner:
             if ocr_handler is not None
             else self._build_default_ocr_handler(llm)
         )
+        self.finish_checker = (
+            finish_checker
+            if finish_checker is not None
+            else (
+                FinishChecker(llm)
+                if settings.ARTEMIS_WEB_FINISH_CHECK
+                else None
+            )
+        )
+        self._finish_rejections = 0
+        self._dialog_event_count = 0
         self.transcript = Transcript()
         self._last_assertion: dict | None = None
         self._last_targets: list[dict] = []
@@ -178,6 +200,11 @@ class FlashRunner:
         self._progress_count = 0
         self._last_action_name: str | None = None
         self._last_error_type: str | None = None
+
+    @property
+    def started_at(self) -> float:
+        """返回任务开始时间戳（秒）。"""
+        return self._started_at
 
     @staticmethod
     def _build_default_ocr_handler(llm: JsonLLM) -> OcrHandler | None:
@@ -249,6 +276,45 @@ class FlashRunner:
             snapshot_ms = int(
                 (time.monotonic() - snapshot_started) * 1000
             )
+            block_info = await self._detect_block_page(snapshot)
+            if block_info is not None:
+                self.transcript.add_step(
+                    record=StepRecord(
+                        index=step_index,
+                        action={
+                            "action": "block_page",
+                            "marker": block_info.marker,
+                        },
+                        status="error",
+                        message=(
+                            "检测到反爬/安全验证页面："
+                            f"{block_info.label}"
+                        ),
+                        before_url=snapshot.url,
+                        after_url=self.driver.current_url,
+                        screenshot_base64=(
+                            await self._capture_screenshot()
+                        ),
+                        perception=self._perception_metadata(snapshot),
+                        started_at=step_started_at,
+                        duration_ms=int(
+                            (time.time() - step_started_at) * 1000
+                        ),
+                        elements=[
+                            element.model_dump()
+                            for element in snapshot.elements
+                        ],
+                    )
+                )
+                return self._result(
+                    status=TaskStatus.FAILED,
+                    summary=(
+                        "检测到反爬/安全验证页面："
+                        f"{block_info.label}，已停止执行"
+                    ),
+                    steps=step_index,
+                    error=ErrorType.ANTI_BOT_BLOCKED.value,
+                )
             images = await self._build_vision_images(
                 snapshot=snapshot,
                 last_action_name=self._last_action_name,
@@ -286,6 +352,64 @@ class FlashRunner:
                     if action.status == "success"
                     else TaskStatus.FAILED
                 )
+                if (
+                    status is TaskStatus.SUCCESS
+                    and self.finish_checker is not None
+                ):
+                    verdict = await self._verify_finish(
+                        goal=goal,
+                        action=action,
+                        snapshot=snapshot,
+                    )
+                    if not verdict.completed:
+                        self._finish_rejections += 1
+                        reason = verdict.reason or "未提供完成证据"
+                        message = f"完成校验未通过：{reason}"
+                        if verdict.missing:
+                            message += (
+                                "；缺少：" + "；".join(verdict.missing)
+                            )
+                        self.transcript.add_step(
+                            record=StepRecord(
+                                index=step_index,
+                                action={
+                                    "action": "finish_check",
+                                    "completed": False,
+                                    "reason": reason,
+                                    "missing": verdict.missing,
+                                },
+                                status="error",
+                                message=message,
+                                before_url=snapshot.url,
+                                after_url=self.driver.current_url,
+                                screenshot_base64=(
+                                    await self._capture_screenshot()
+                                ),
+                                perception=self._perception_metadata(snapshot),
+                                started_at=step_started_at,
+                                duration_ms=int(
+                                    (time.time() - step_started_at) * 1000
+                                ),
+                                elements=[
+                                    element.model_dump()
+                                    for element in snapshot.elements
+                                ],
+                            )
+                        )
+                        if (
+                            self._finish_rejections
+                            >= DEFAULT_FINISH_CHECK_MAX_REJECTIONS
+                        ):
+                            return self._result(
+                                status=TaskStatus.FAILED,
+                                summary=f"任务完成校验未通过：{reason}",
+                                steps=step_index,
+                                error="finish_unverified",
+                            )
+                        last_result = (
+                            f"{message}。请继续执行任务，不要直接 finish。"
+                        )
+                        continue
                 self.transcript.add_step(
                     record=StepRecord(
                         index=step_index,
@@ -453,7 +577,7 @@ class FlashRunner:
                 action_started = time.monotonic()
                 self.driver.reset_feedback_timer()
                 try:
-                    result_message = await self._execute(
+                    result_message = await self._execute_with_overlay_retry(
                         action=action,
                         snapshot=snapshot,
                     )
@@ -475,6 +599,17 @@ class FlashRunner:
             feedback_text = format_alerts(feedback_alerts)
             if feedback_text:
                 step_message = f"{step_message}；{feedback_text}"
+            dialog_events = getattr(self.driver, "dialog_events", [])
+            if len(dialog_events) > self._dialog_event_count:
+                new_events = dialog_events[self._dialog_event_count :]
+                self._dialog_event_count = len(dialog_events)
+                dialog_text = "；".join(
+                    f"对话框({event.get('type', '')}): "
+                    f"{str(event.get('message', ''))[:300]}"
+                    for event in new_events
+                )
+                if dialog_text:
+                    step_message = f"{step_message}；{dialog_text}"
             step_alerts = feedback_alerts or snapshot.alerts
 
             if step_status == "error":
@@ -636,6 +771,7 @@ class FlashRunner:
             vision_attached=bool(images),
         )
         for _ in range(DEFAULT_ACTION_RETRY_TIMES):
+            raw_action: dict | None = None
             try:
                 raw_action = await self.llm.complete_json(
                     system=SYSTEM_PROMPT,
@@ -644,6 +780,11 @@ class FlashRunner:
                 )
                 return parse_action(raw_action)
             except ActionParseError as error:
+                logger.warning(
+                    "动作解析失败：{}；模型输出={}",
+                    error,
+                    str(raw_action)[:800] if raw_action is not None else "",
+                )
                 user_prompt = (
                     f"{user_prompt}\n\n上一次输出不合法：{error}\n"
                     "请只输出一个合法动作 JSON。"
@@ -681,6 +822,8 @@ class FlashRunner:
             data.get("key"),
             data.get("kind"),
             data.get("attribute"),
+            data.get("frame_index"),
+            data.get("operation"),
             steps_key,
         )
 
@@ -739,6 +882,40 @@ class FlashRunner:
             message=f"ref {ref} 不在当前快照中，请基于最新元素列表重新选择",
         )
 
+    async def _execute_with_overlay_retry(
+        self,
+        *,
+        action: Action,
+        snapshot: PageSnapshot,
+    ) -> str:
+        """点击被弹窗遮挡时，关闭非表单弹窗后重试一次。
+
+        只对单次 click 生效，避免重试 batch/click_sequence 造成
+        子动作重复执行。
+        """
+        try:
+            return await self._execute(
+                action=action,
+                snapshot=snapshot,
+            )
+        except ActionError as error:
+            if (
+                not isinstance(action, ClickAction)
+                or error.error_type is not ErrorType.COVERED
+            ):
+                raise
+            dismissed = await self.driver.dismiss_overlays(max_count=3)
+            if not dismissed:
+                raise
+            message = await self._execute(
+                action=action,
+                snapshot=snapshot,
+            )
+            return (
+                f"{message or '成功'}；"
+                f"已关闭 {len(dismissed)} 个弹窗后重试"
+            )
+
     async def _execute(self, *, action: Action, snapshot: PageSnapshot) -> str:
         """执行一个具体动作，返回给模型的文本结果。"""
         if isinstance(action, OcrAction):
@@ -756,7 +933,11 @@ class FlashRunner:
             return ""
         if isinstance(action, ClickAction):
             element = self._element_for(snapshot=snapshot, ref=action.ref)
-            await self.driver.click(element, force=action.force)
+            await self.driver.click(
+                element,
+                force=action.force,
+                dialog_text=action.dialog_text,
+            )
             return ""
         if isinstance(action, FillAction):
             element = self._element_for(snapshot=snapshot, ref=action.ref)
@@ -897,6 +1078,7 @@ class FlashRunner:
                     await self.driver.click(
                         element,
                         wait_feedback=False,
+                        dialog_text=step.dialog_text,
                     )
                 elif step.action == "fill":
                     if element is None:
@@ -964,6 +1146,7 @@ class FlashRunner:
                 kind=action.kind,
                 element=element,
                 attribute=action.attribute,
+                frame_index=action.frame_index,
             )
             return f"读取结果：{value}"
         if isinstance(action, ScreenshotAction):
@@ -1183,6 +1366,7 @@ class FlashRunner:
                 element,
                 force=step.force,
                 wait_feedback=False,
+                dialog_text=step.dialog_text,
             )
             return
         if isinstance(step, FillAction):
@@ -1583,6 +1767,64 @@ class FlashRunner:
         raise ActionError(
             error_type=ErrorType.UNKNOWN,
             message=f"未知断言类型：{kind}",
+        )
+
+    async def _verify_finish(
+        self,
+        *,
+        goal: str,
+        action: FinishAction,
+        snapshot: PageSnapshot,
+    ) -> FinishVerdict:
+        """用独立校验器核对 finish(success) 是否有真实证据。"""
+        assert self.finish_checker is not None
+        page_text = snapshot_text(snapshot)
+        try:
+            body_text = await self.driver.read(kind="text")
+        except Exception as error:  # noqa: BLE001
+            logger.debug("完成校验读取正文失败：{}", error)
+            body_text = ""
+        if body_text:
+            page_text = f"{page_text}\n{body_text}"
+        try:
+            table_text = await self.driver.read(kind="table")
+        except Exception as error:  # noqa: BLE001
+            logger.debug("完成校验读取表格失败：{}", error)
+            table_text = ""
+        if table_text:
+            page_text = f"{page_text}\n表格：\n{table_text}"
+        return await self.finish_checker.check(
+            goal=goal,
+            summary=action.summary,
+            steps=self.transcript.steps,
+            url=snapshot.url,
+            title=snapshot.title,
+            page_text=page_text,
+        )
+
+    async def _detect_block_page(
+        self,
+        snapshot: PageSnapshot,
+    ) -> BlockPageInfo | None:
+        """检测反爬/安全验证页，必要时补充读取页面正文。"""
+        if not settings.ARTEMIS_WEB_BLOCK_PAGE_DETECTION:
+            return None
+        info = detect_block_page(
+            title=snapshot.title,
+            url=snapshot.url,
+            text=snapshot_text(snapshot),
+        )
+        if info is not None:
+            return info
+        try:
+            page_text = await self.driver.read(kind="text")
+        except Exception as error:  # noqa: BLE001
+            logger.debug("读取页面正文失败，跳过反爬检测：{}", error)
+            return None
+        return detect_block_page(
+            title=snapshot.title,
+            url=snapshot.url,
+            text=page_text,
         )
 
     @staticmethod

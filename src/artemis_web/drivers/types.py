@@ -56,6 +56,7 @@ class ElementDescriptor(BaseModel):
     checked: bool = False
     is_enabled: bool = True
     is_visible: bool = True
+    is_draggable: bool = False
     frame_index: int = 0
     css_path: str = ""
     xpath: str = ""

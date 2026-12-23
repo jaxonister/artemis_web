@@ -98,3 +98,26 @@ def test_system_prompt_contains_batch_and_dismiss_guidance() -> None:
     assert "batch" in SYSTEM_PROMPT
     assert "dismiss_overlays" in SYSTEM_PROMPT
     assert "登录成功后不要 reload" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_search_and_autocomplete_guidance() -> None:
+    """系统提示词应包含搜索提交与联想选择指引。"""
+    assert "press_key Enter" in SYSTEM_PROMPT
+    assert "从联想列表选择具体项" in SYSTEM_PROMPT
+    assert "先切换城市" in SYSTEM_PROMPT
+    assert "不要直接 navigate 拼接查询 URL" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_ocr_and_eval_js_guidance() -> None:
+    """系统提示词应包含字体混淆 OCR 与 eval_js 约束。"""
+    assert "字体混淆" in SYSTEM_PROMPT
+    assert "不要调用 eval_js" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_finish_and_frame_guidance() -> None:
+    """系统提示词应约束 finish 证据、iframe/表格读取与标签页关闭。"""
+    assert "finish(success) 前必须逐项核对任务目标" in SYSTEM_PROMPT
+    assert 'read(kind="text", frame_index=N)' in SYSTEM_PROMPT
+    assert 'read(kind="table")' in SYSTEM_PROMPT
+    assert 'tabs(operation="close"' in SYSTEM_PROMPT
+    assert "dialog_text" in SYSTEM_PROMPT

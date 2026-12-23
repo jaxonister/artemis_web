@@ -381,3 +381,37 @@ def test_generator_expands_batch(tmp_path: Path) -> None:
     assert "get_by_role('button', name='登录')" in code
     assert ".click()" in code
     ast.parse(code)
+
+
+def test_generator_read_table_and_iframe_text(tmp_path: Path) -> None:
+    """read(table) 与 read(text, frame_index) 应生成可执行代码。"""
+    trace_dir = tmp_path / "task"
+    _write_trace(
+        trace_dir,
+        status={"task_id": "t", "goal": "g", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "read", "kind": "table"},
+                "target": {},
+                "result": {"status": "ok"},
+            },
+            {
+                "index": 2,
+                "action": {
+                    "action": "read",
+                    "kind": "text",
+                    "frame_index": 1,
+                },
+                "target": {},
+                "result": {"status": "ok"},
+            },
+        ],
+    )
+    code = TestCodeGenerator(
+        trace_dir=trace_dir,
+        test_name="test_read",
+    ).generate()
+    assert "table_text" in code
+    assert "page.frames[1].locator('body').inner_text()" in code
+    ast.parse(code)

@@ -22,6 +22,10 @@ class StepViewModel(BaseModel):
     target_summary: str = "—"
     strategy: str = ""
     status: str = ""
+    display_status: str = ""
+    is_finish_check: bool = False
+    check_reason: str = ""
+    check_missing: list[str] = Field(default_factory=list)
     message: str = ""
     message_preview: str = ""
     message_is_long: bool = False

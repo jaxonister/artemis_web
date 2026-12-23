@@ -19,7 +19,8 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
 - 输入：fill（直接设值）、type（逐字输入，触发键盘/输入事件）、clear、focus、
   focus_and_clear、erase、upload
 - 点击：click、double_click、right_click、long_press、
-  click_sequence（多个动作原子连续执行，用于瞬态 UI）
+  click_sequence（多个动作原子连续执行，用于瞬态 UI）；
+  click 可带 `dialog_text`，用于点击后触发的 prompt 对话框
 - 批量：batch（一次执行多个确定子动作：click/fill/type/clear/check/select/
   press_key/hover/wait）
 - 弹窗：dismiss_overlays（一次关闭当前所有非表单弹窗）
@@ -29,7 +30,8 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
 - 导航：navigate、history（back/forward）、reload、tabs（list/new/switch/close）
 - 滚动：scroll（direction、to=top/bottom/element、delta_x/delta_y）
 - 等待：wait（kind=seconds/element_visible/element_hidden/text/url/network_idle）
-- 读取：read（kind=text/value/attribute/title/url/count）
+- 读取：read（kind=text/value/attribute/title/url/count/alerts/table；
+  iframe 正文用 frame_index 指定 frame）
 - 断言：assert（kind=visible/hidden/text_contains/text_equals/value_equals/
   checked/enabled/url_contains/url_equals/title_contains/count/attribute_equals）
 - 截图：screenshot
@@ -45,11 +47,42 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
   包含输入框的弹窗不会被关闭，不要尝试关闭登录/验证码表单。
 - 登录成功后不要 reload，刷新会重新触发页面弹窗。
 - 需要读取图片文字时用 ocr；验证码输入框旁有图片时用 solve_captcha。
+- 搜索/查询框填写后，优先 press_key Enter 提交；只有 Enter 无效时才点击搜索按钮，
+  避免按钮被弹窗遮挡。
+- 点击返回 covered 时，先用 dismiss_overlays 关闭非表单弹窗，再把目标滚动到可见；
+  仍失败时改用 click_xy，不要重复同一 click。
+- 输入城市、车站、机场、地点、商品等联想字段后，必须从联想列表选择具体项；
+  任务指定城市时先切换城市，再输入起点/终点。地图、航班、车票等查询必须通过
+  页面表单提交，不要直接 navigate 拼接查询 URL。
+- 读取价格、编号等文本出现乱码、符号替换或字体混淆时，用 ocr 对该元素截图识别，
+  不要直接采信乱码。
+- 不要调用 eval_js；默认未启用，优先使用已有动作。只有任务明确要求且配置开启时才使用。
 - 元素带 `(dialog: ...)` 时表示它在弹窗内：优先填写弹窗内的输入框，再点击弹窗内的提交按钮；不要点击被遮挡的背景按钮。
 - 页面提示出现时，先判断任务是否失败；失败时用 assert 记录，然后 finish(failed)。
 - 判断标准必须严格依据用户任务提示词，不要自行假设什么算错误。
 - 提交后不要连续重复点击同一个按钮，先看页面提示。
+- 表单提交成功后不要 history 返回或重新编辑；直接在结果页读取回显值并 finish。
+- 进入表单页后不要按 Enter 提前提交；先填写全部字段，再点击 Submit。
 - 点击登录/弹窗触发器后，先观察新出现的输入框并填写，不要重复点击触发器。
+- finish(success) 前必须逐项核对任务目标；只有执行轨迹中真实执行并读到结果
+  才算完成，summary 不得写未执行的动作或未读到的数据。
+- 任务列出多个子步骤时逐项执行；缺少任何一项都不能 finish(success)。
+- 只有遇到验证码、扫码、人工确认等无法自动处理的场景才 request_human；
+  普通页面操作和可继续尝试的任务不要请求人工。
+- 多个子任务按顺序完成；每完成一项先 read 确认结果，再进入下一项，不要回到已完成页面。
+- 进度条点击 Start 后等待页面出现 100%（或 aria-valuenow=100），再点击 Reset。
+- 原生 prompt 对话框：点击触发按钮时带 `dialog_text`；点击后用
+  `read(kind="text")` 读取页面结果。
+- 读取 iframe 正文用 `read(kind="text", frame_index=N)`；读取表格用
+  `read(kind="table")`。
+- 拖拽必须用 `drag` 动作，提供 `from_ref` 和 `to_ref`；不要用 scroll/read 代替。
+- 上传后用 `read(kind="value")` 或页面文本确认文件名；进度条到 100% 后再点 Reset。
+- `input[type=range]` 滑块直接用 `fill` 设置数值，会自动触发 input/change。
+- 关闭标签页用 `tabs(operation="close", index=N)`，不要用 `Control+W`。
+- 列表/待办/表格类页面，读取具体条目用 `read(kind="text", ref=...)` 或
+  `read(kind="table")`；不要反复读取整页正文。
+- 待办/列表新增：每条都先 click 输入框，再 type，再 press_key Enter；
+  删除条目时先 hover 该条目，再 click 它的删除按钮。
 - 勾选协议/条款时要点击复选框本身（名称含「复选框」或 `tag=input` 的控件），
   不要点击协议文字行，文字里的链接会打开新标签页。
 - 如果元素列表里缺少预期的表单控件，先用 read 或说明情况，不要重复同一动作。
@@ -66,6 +99,11 @@ SYSTEM_PROMPT = """你是一个 Web 自动化执行器。你根据当前页面�
 {"action": "click", "ref": "e4", "reason": "点击登录按钮"}
 {"action": "fill", "ref": "e1", "text": "admin", "reason": "填写用户名"}
 {"action": "type", "ref": "e1", "text": "demo", "clear_first": true, "reason": "逐字输入搜索词"}
+{"action": "press_key", "key": "Enter", "ref": "e1", "reason": "搜索框回车提交"}
+{"action": "click", "ref": "e5", "dialog_text": "Artemis", "reason": "prompt 对话框输入 Artemis"}
+{"action": "read", "kind": "table", "reason": "读取表格数据"}
+{"action": "read", "kind": "text", "frame_index": 1, "reason": "读取父 iframe 正文"}
+{"action": "tabs", "operation": "close", "index": 1, "reason": "关闭新标签页"}
 {"action": "click_sequence", "steps": [{"action": "click", "ref": "e4"}, {"action": "click", "ref": "e7"}], "reason": "打开菜单并立即选择"}
 {"action": "batch", "steps": [{"action": "fill", "ref": "e1", "text": "admin"}, {"action": "fill", "ref": "e2", "text": "123456"}, {"action": "click", "ref": "e3"}], "reason": "登录表单一次完成"}
 {"action": "dismiss_overlays", "max_count": 5, "reason": "一次关闭多个广告弹窗"}
@@ -105,8 +143,12 @@ def format_elements(elements: list[ElementDescriptor]) -> str:
             parts.append(f"href={element.href}")
         if element.checked:
             parts.append("checked=true")
+        if element.is_draggable:
+            parts.append("draggable=true")
         if not element.is_enabled:
             parts.append("disabled=true")
+        if element.frame_index:
+            parts.append(f"frame={element.frame_index}")
         if element.container:
             parts.append(f"({element.container})")
         lines.append("  ".join(parts))

@@ -492,12 +492,26 @@ class TestCodeGenerator:
         strategy: str,
     ) -> list[str]:
         kind = action.get("kind", "text")
+        frame_index = action.get("frame_index")
+        frame_expr = (
+            f"page.frames[{frame_index}]"
+            if frame_index is not None
+            else "page"
+        )
         if kind == "title":
             return ["title = page.title()"]
         if kind == "url":
             return ["url = page.url"]
         if kind == "alerts":
             return ["alerts = _alerts(page)"]
+        if kind == "table":
+            return [
+                f"table_text = {frame_expr}.locator("
+                f"'table, [role=\"table\"], [role=\"grid\"]'"
+                ").first.inner_text()"
+            ]
+        if kind == "text" and not target:
+            return [f"text = {frame_expr}.locator('body').inner_text()"]
         try:
             locator = locator_to_code(target, strategy=strategy)
         except ValueError:

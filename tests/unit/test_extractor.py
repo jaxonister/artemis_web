@@ -47,3 +47,17 @@ def test_assign_refs_is_sequential() -> None:
         [ElementDescriptor(ref=""), ElementDescriptor(ref="")]
     )
     assert [element.ref for element in result] == ["e1", "e2"]
+
+
+@pytest.mark.asyncio
+async def test_extract_draggable_element(driver) -> None:
+    """应把 draggable=true 的元素作为交互元素提取。"""
+    await driver.page.set_content(
+        '<div id="draggable" draggable="true">Drag Me</div>'
+        '<div id="drop">Drop Here</div>'
+    )
+    elements = await DomExtractor().extract(driver.page)
+    target = next(
+        element for element in elements if element.name == "Drag Me"
+    )
+    assert target.is_draggable is True

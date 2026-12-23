@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -136,9 +137,14 @@ async def _run_task(
         console.print(f"报告：{markdown_path} / {html_path}")
     except Exception as error:  # noqa: BLE001
         console.print(f"[red]生成报告失败：{error}[/red]")
-    raise typer.Exit(
-        code=status_to_exit_code(str(status.get("status", "")))
-    )
+    exit_code = status_to_exit_code(str(status.get("status", "")))
+    if settings.ARTEMIS_WEB_CLI_FORCE_EXIT:
+        # 任务终态与报告都已写入，直接退出，避免 Playwright 关闭协程
+        # 在个别页面上不响应取消而拖住 CLI / 批处理进程。
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(exit_code)
+    raise typer.Exit(code=exit_code)
 
 
 @app.command()

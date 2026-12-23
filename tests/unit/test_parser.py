@@ -22,6 +22,38 @@ def test_extract_json_with_surrounding_text() -> None:
     assert extract_json(text) == {"action": "wait", "seconds": 1}
 
 
+def test_extract_json_takes_last_object_from_reasoning() -> None:
+    """模型先输出思考/试错 JSON 时，应取最后一个正式动作。"""
+    text = (
+        '{"action": "type", "ref": "e10", "text": "Playwright"}\n'
+        "Wait, only one JSON object per response.\n"
+        "Use batch instead.\n"
+        '{"action": "batch", "steps": ['
+        '{"action": "type", "ref": "e10", "text": "Playwright"},'
+        '{"action": "press_key", "key": "Enter", "ref": "e10"}'
+        "]}"
+    )
+    result = extract_json(text)
+    assert result["action"] == "batch"
+    assert len(result["steps"]) == 2
+
+
+def test_extract_json_ignores_braces_inside_strings() -> None:
+    """字符串里的花括号不应影响对象扫描。"""
+    text = '说明 {"action": "fill", "ref": "e1", "text": "a{b}c"} 完成'
+    assert extract_json(text) == {
+        "action": "fill",
+        "ref": "e1",
+        "text": "a{b}c",
+    }
+
+
+def test_extract_json_array_is_rejected() -> None:
+    """顶层数组不是合法动作对象。"""
+    with pytest.raises(ActionParseError):
+        extract_json('[{"action": "finish"}]')
+
+
 def test_extract_json_invalid_raises() -> None:
     """无法解析时应抛 ActionParseError。"""
     with pytest.raises(ActionParseError):

@@ -336,9 +336,46 @@ def test_html_contains_lightbox_and_task_info(tmp_path: Path) -> None:
     html = render_html_report(report=model)
     assert 'id="lightbox"' in html
     assert 'id="lightbox-close"' in html
+    assert 'id="lightbox-prev"' in html
+    assert 'id="lightbox-next"' in html
+    assert 'id="lightbox-counter"' in html
+    assert 'id="lightbox-title"' in html
     assert 'data-lightbox="screenshots/0001.png"' in html
+    assert 'data-step="1"' in html
+    assert 'data-action="点击"' in html
     assert 'id="task-info"' in html
     assert "任务目标" in html
+
+
+def test_finish_check_is_shown_as_interception() -> None:
+    """完成校验拦截应显示为校验拦截并保留原因与缺失项。"""
+    html = render_html(
+        status={"task_id": "t", "status": "success"},
+        steps=[
+            {
+                "index": 3,
+                "action": {
+                    "action": "finish_check",
+                    "completed": False,
+                    "reason": "轨迹中没有上传动作",
+                    "missing": ["上传图片", "提交表单"],
+                },
+                "result": {
+                    "status": "error",
+                    "message": "完成校验未通过：轨迹中没有上传动作",
+                },
+            }
+        ],
+    )
+    assert 'class="step is-intercept"' in html
+    assert 'data-status="intercepted"' in html
+    assert "校验拦截" in html
+    assert "校验拦截原因" in html
+    assert "轨迹中没有上传动作" in html
+    assert "缺少的证据" in html
+    assert "上传图片" in html
+    assert "提交表单" in html
+    assert "status-intercepted" in html
 
 
 def test_report_shows_batch_sub_actions() -> None:

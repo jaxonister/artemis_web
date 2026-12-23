@@ -121,6 +121,7 @@
     .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; }
     .status-success, .status-ok { color: var(--success); }
     .status-failed, .status-error { color: var(--failed); }
+    .status-intercepted { color: var(--partial); }
     .status-partial, .status-waiting { color: var(--partial); }
     .goal { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
     .goal summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -147,6 +148,7 @@
     .search { flex: 1 1 200px; min-width: 160px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
     .step { border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; background: var(--surface); box-shadow: var(--shadow); }
     .step.is-error { border-color: var(--failed); }
+    .step.is-intercept { border-color: var(--partial); }
     .step > details > summary { list-style: none; cursor: pointer; padding: 12px 16px; }
     .step > details > summary::-webkit-details-marker { display: none; }
     .step-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; justify-content: space-between; }
@@ -156,6 +158,13 @@
     .step-body > div { min-width: 0; }
     .step-message { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
     .step-message.is-error { border-left: 3px solid var(--failed); padding-left: 8px; }
+    .step-message.is-intercept { border-left: 3px solid var(--partial); padding-left: 8px; }
+    .intercept-box { border: 1px solid var(--partial); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--surface-2); }
+    .intercept-title { color: var(--partial); font-weight: 700; margin-bottom: 6px; }
+    .intercept-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .intercept-missing-title { margin-top: 10px; font-weight: 600; }
+    .intercept-missing { margin: 4px 0 0; padding-left: 20px; font-size: 13px; }
+    .intercept-missing li { margin: 3px 0; }
     .sub-actions { margin: 8px 0 0; padding-left: 20px; font-size: 13px; }
     .sub-actions li { margin: 2px 0; }
     .long-text { margin-top: 6px; }
@@ -196,13 +205,54 @@
       background: rgba(0, 0, 0, 0.82);
     }
     .lightbox[hidden] { display: none; }
-    .lightbox img {
+    .lightbox-figure {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
       max-width: 100%;
       max-height: 100%;
+    }
+    .lightbox img {
+      max-width: 100%;
+      max-height: calc(100vh - 180px);
       object-fit: contain;
       border-radius: 8px;
       box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5);
     }
+    .lightbox-caption {
+      max-width: min(90vw, 900px);
+      color: #fff;
+      font-size: 13px;
+      line-height: 1.5;
+      text-align: center;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    }
+    .lightbox-caption .lightbox-counter {
+      display: inline-block;
+      margin-right: 8px;
+      color: rgba(255, 255, 255, 0.72);
+    }
+    .lightbox-nav {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 48px;
+      height: 64px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.4);
+      background: rgba(0, 0, 0, 0.42);
+      color: #fff;
+      font-size: 34px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .lightbox-nav:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
+    .lightbox-nav:disabled { opacity: 0.28; cursor: default; }
+    .lightbox-nav[hidden] { display: none; }
+    .lightbox-prev { left: 16px; }
+    .lightbox-next { right: 16px; }
     .lightbox-close {
       position: absolute;
       top: 16px;
@@ -223,6 +273,17 @@
       .step-body { grid-template-columns: 1fr; }
       .topbar { position: static; }
       body { padding-bottom: 40px; }
+      .lightbox { padding: 56px 8px 24px; }
+      .lightbox img { max-height: calc(100vh - 200px); }
+      .lightbox-nav {
+        width: 38px;
+        height: 52px;
+        font-size: 28px;
+        border-radius: 8px;
+      }
+      .lightbox-prev { left: 4px; }
+      .lightbox-next { right: 4px; }
+      .lightbox-caption { font-size: 12px; }
     }
     @media print {
       :root { --bg: #fff; --surface: #fff; --text: #000; --muted: #444; --border: #bbb; }
@@ -366,9 +427,9 @@
     </div>
     {% if report.steps %}
       {% for step in report.steps %}
-      <article class="step {{ 'is-error' if step.status == 'error' else '' }}"
+      <article class="step {{ 'is-intercept' if step.is_finish_check else ('is-error' if step.status == 'error' else '') }}"
                id="step-{{ step.index }}"
-               data-status="{{ step.status }}"
+               data-status="{{ step.display_status or step.status }}"
                data-assertion-failed="{{ 'true' if step.assertion_failed else 'false' }}"
                data-search="{{ (step.index ~ ' ' ~ step.action_name ~ ' ' ~ (step.action_name|action_label) ~ ' ' ~ step.target_summary ~ ' ' ~ step.reason ~ ' ' ~ step.message)|lower }}">
         <details open>
@@ -379,7 +440,7 @@
                 <span class="step-meta">{% if step.target_summary != '—' %} · {{ step.target_summary }}{% endif %}{% if step.strategy %} · {{ step.strategy|strategy_label }}{% endif %}</span>
               </div>
               <div class="step-meta">
-                <span class="badge status-{{ step.status }}">{{ step.status|status_label }}</span>
+                <span class="badge status-{{ step.display_status or step.status }}">{{ (step.display_status or step.status)|status_label }}</span>
                 · {{ step.duration_ms|duration }}
               </div>
             </div>
@@ -388,16 +449,33 @@
             <div class="shot">
               {% set blank_start = step.action_name == 'navigate' and step.before_url.startswith('about:') %}
               {% if step.screenshot and not blank_start %}
-                <a class="shot-link" href="{{ step.screenshot }}" data-lightbox="{{ step.screenshot }}"><img src="{{ step.screenshot }}" alt="步骤 {{ step.index }} 截图" loading="lazy"></a>
+                <a class="shot-link" href="{{ step.screenshot }}" data-lightbox="{{ step.screenshot }}" data-step="{{ step.index }}" data-action="{{ step.action_name|action_label }}" data-title="{{ step.target_summary if step.target_summary != '—' else (step.reason or '') }}"><img src="{{ step.screenshot }}" alt="步骤 {{ step.index }} 截图" loading="lazy"></a>
                 <a href="{{ step.screenshot }}" target="_blank" rel="noopener">查看原图</a>
               {% else %}
                 <div class="placeholder">{{ '起始页无截图' if blank_start else '无截图' }}</div>
               {% endif %}
             </div>
             <div>
-              {% if step.reason %}<div class="step-meta">原因：{{ step.reason }}</div>{% endif %}
+              {% if step.reason and not step.is_finish_check %}<div class="step-meta">原因：{{ step.reason }}</div>{% endif %}
               <div class="url-line">{{ step.before_url or '—' }} → {{ step.after_url or '—' }}</div>
-              {% if step.message %}
+              {% if step.is_finish_check %}
+                <div class="intercept-box">
+                  <div class="intercept-title">校验拦截原因</div>
+                  <div class="intercept-reason">{{ step.check_reason or step.message }}</div>
+                  {% if step.check_missing %}
+                    <div class="intercept-missing-title">缺少的证据</div>
+                    <ul class="intercept-missing">
+                      {% for item in step.check_missing %}
+                      <li>{{ item }}</li>
+                      {% endfor %}
+                    </ul>
+                  {% endif %}
+                  <details class="raw">
+                    <summary>完整校验结果</summary>
+                    <pre>{{ step.message }}</pre>
+                  </details>
+                </div>
+              {% elif step.message %}
                 {% if step.message_is_long %}
                   <div class="step-message preview {{ 'is-error' if step.status == 'error' else '' }}">{{ step.message_preview }}</div>
                   <details class="long-text" {% if step.status == 'error' %}open{% endif %}>
@@ -523,7 +601,15 @@
 
   <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="截图预览">
     <button type="button" class="lightbox-close" id="lightbox-close" aria-label="关闭">×</button>
-    <img id="lightbox-image" alt="截图预览">
+    <button type="button" class="lightbox-nav lightbox-prev" id="lightbox-prev" aria-label="上一张">‹</button>
+    <figure class="lightbox-figure">
+      <img id="lightbox-image" alt="截图预览">
+      <figcaption class="lightbox-caption">
+        <span class="lightbox-counter" id="lightbox-counter" aria-live="polite"></span>
+        <span id="lightbox-title"></span>
+      </figcaption>
+    </figure>
+    <button type="button" class="lightbox-nav lightbox-next" id="lightbox-next" aria-label="下一张">›</button>
   </div>
 
   <script>
@@ -545,33 +631,125 @@
       var lightbox = document.getElementById('lightbox');
       var lightboxImage = document.getElementById('lightbox-image');
       var lightboxClose = document.getElementById('lightbox-close');
+      var lightboxPrev = document.getElementById('lightbox-prev');
+      var lightboxNext = document.getElementById('lightbox-next');
+      var lightboxCounter = document.getElementById('lightbox-counter');
+      var lightboxTitle = document.getElementById('lightbox-title');
+      var lightboxItems = [];
+      var lightboxIndex = -1;
+      var touchStartX = null;
+
+      Array.prototype.slice.call(document.querySelectorAll('[data-lightbox]')).forEach(function (link, index) {
+        lightboxItems.push({
+          src: link.dataset.lightbox,
+          step: link.dataset.step || '',
+          action: link.dataset.action || '',
+          title: link.dataset.title || ''
+        });
+        link.addEventListener('click', function (event) {
+          event.preventDefault();
+          openLightbox(index);
+        });
+      });
+
+      function preload(index) {
+        if (index < 0 || index >= lightboxItems.length) return;
+        var image = new Image();
+        image.src = lightboxItems[index].src;
+      }
+
+      function renderLightbox() {
+        var item = lightboxItems[lightboxIndex];
+        if (!item || !lightboxImage) return;
+        lightboxImage.src = item.src;
+        lightboxImage.alt = item.step ? ('步骤 ' + item.step + ' 截图') : '截图预览';
+        if (lightboxCounter) {
+          lightboxCounter.textContent = (lightboxIndex + 1) + ' / ' + lightboxItems.length;
+        }
+        if (lightboxTitle) {
+          var parts = [];
+          if (item.step) parts.push('#' + item.step);
+          if (item.action) parts.push(item.action);
+          if (item.title) parts.push(item.title);
+          lightboxTitle.textContent = parts.join(' · ');
+        }
+        var single = lightboxItems.length <= 1;
+        if (lightboxPrev) {
+          lightboxPrev.hidden = single;
+          lightboxPrev.disabled = lightboxIndex <= 0;
+        }
+        if (lightboxNext) {
+          lightboxNext.hidden = single;
+          lightboxNext.disabled = lightboxIndex >= lightboxItems.length - 1;
+        }
+        preload(lightboxIndex - 1);
+        preload(lightboxIndex + 1);
+      }
+
       function closeLightbox() {
         if (!lightbox) return;
         lightbox.hidden = true;
         if (lightboxImage) lightboxImage.removeAttribute('src');
         document.body.classList.remove('lightbox-open');
+        lightboxIndex = -1;
       }
-      function openLightbox(src) {
+
+      function openLightbox(index) {
         if (!lightbox || !lightboxImage) return;
-        lightboxImage.src = src;
+        if (index < 0 || index >= lightboxItems.length) return;
+        lightboxIndex = index;
+        renderLightbox();
         lightbox.hidden = false;
         document.body.classList.add('lightbox-open');
         if (lightboxClose) lightboxClose.focus();
       }
-      Array.prototype.slice.call(document.querySelectorAll('[data-lightbox]')).forEach(function (link) {
-        link.addEventListener('click', function (event) {
-          event.preventDefault();
-          openLightbox(link.dataset.lightbox);
-        });
-      });
+
+      function stepLightbox(delta) {
+        if (!lightbox || lightbox.hidden) return;
+        var nextIndex = lightboxIndex + delta;
+        if (nextIndex < 0 || nextIndex >= lightboxItems.length) return;
+        lightboxIndex = nextIndex;
+        renderLightbox();
+      }
+
+      if (lightboxPrev) {
+        lightboxPrev.addEventListener('click', function () { stepLightbox(-1); });
+      }
+      if (lightboxNext) {
+        lightboxNext.addEventListener('click', function () { stepLightbox(1); });
+      }
       if (lightboxClose) lightboxClose.addEventListener('click', closeLightbox);
       if (lightbox) {
         lightbox.addEventListener('click', function (event) {
           if (event.target === lightbox) closeLightbox();
         });
+        lightbox.addEventListener('touchstart', function (event) {
+          if (event.touches.length === 1) {
+            touchStartX = event.touches[0].clientX;
+          }
+        }, { passive: true });
+        lightbox.addEventListener('touchend', function (event) {
+          if (touchStartX === null || !event.changedTouches.length) return;
+          var deltaX = event.changedTouches[0].clientX - touchStartX;
+          touchStartX = null;
+          if (Math.abs(deltaX) < 50) return;
+          stepLightbox(deltaX < 0 ? 1 : -1);
+        }, { passive: true });
       }
       document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') closeLightbox();
+        if (!lightbox || lightbox.hidden) return;
+        if (event.key === 'Escape') {
+          closeLightbox();
+          return;
+        }
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          stepLightbox(-1);
+        }
+        if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          stepLightbox(1);
+        }
       });
 
       var steps = Array.prototype.slice.call(document.querySelectorAll('.step'));

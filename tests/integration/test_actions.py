@@ -63,6 +63,51 @@ async def test_multiple_matches_without_unique_css_are_rejected(
 
 
 @pytest.mark.asyncio
+async def test_duplicate_inputs_disambiguated_by_css_and_placeholder(
+    driver_page,
+) -> None:
+    """两个可见、同名的密码/文本框应通过 CSS 路径与占位符消歧。"""
+    await driver_page.set_content(
+        '<div style="position:relative;width:240px;height:40px">'
+        '<input id="pwd" type="password" placeholder="输入密码" '
+        'style="position:absolute;inset:0">'
+        '<input id="pwdtext" type="text" placeholder="输入密码" '
+        'style="position:absolute;inset:0">'
+        "</div>"
+    )
+    descriptor = ElementDescriptor(
+        ref="e1",
+        role="textbox",
+        name="输入密码",
+        css_path="#pwd",
+    )
+    resolved = await LocatorResolver(driver_page).resolve(descriptor)
+    assert resolved.strategy == "css_disambiguated"
+    await resolved.locator.fill("secret")
+    assert await driver_page.input_value("#pwd") == "secret"
+    assert await driver_page.input_value("#pwdtext") == ""
+
+
+@pytest.mark.asyncio
+async def test_fill_range_input_sets_value(driver_page) -> None:
+    """fill 应能直接设置 range 滑块数值并触发 input/change。"""
+    await driver_page.set_content(
+        '<input type="range" min="0" max="100" value="0" '
+        'aria-label="滑块" oninput="document.title=this.value">'
+    )
+    descriptor = ElementDescriptor(
+        ref="e1",
+        role="slider",
+        name="滑块",
+        css_path="input",
+    )
+    driver = PlaywrightDriver.from_page(driver_page)
+    await driver.fill(descriptor, "50")
+    assert await driver_page.input_value("input") == "50"
+    assert await driver_page.title() == "50"
+
+
+@pytest.mark.asyncio
 async def test_iframe_element_resolved_in_its_frame(driver_page) -> None:
     """iframe 内元素必须在所属 frame 内解析，不能点到主页面同名元素。"""
     await driver_page.goto((FIXTURES / "iframe.html").as_uri())

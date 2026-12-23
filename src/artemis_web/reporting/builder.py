@@ -257,14 +257,28 @@ def build_report_model_from_data(
                     }
                 )
         message = str(result.get("message") or "")
+        action_name = str(action.get("action") or "")
+        is_finish_check = action_name == "finish_check"
+        result_status = str(result.get("status") or "")
+        check_missing = action.get("missing") or []
+        if not isinstance(check_missing, list):
+            check_missing = []
         step_views.append(
             StepViewModel(
                 index=index,
-                action_name=str(action.get("action") or ""),
+                action_name=action_name,
                 reason=str(action.get("reason") or ""),
                 target_summary=_target_summary(step.get("target")),
                 strategy=str(step.get("strategy") or ""),
-                status=str(result.get("status") or ""),
+                status=result_status,
+                display_status=(
+                    "intercepted" if is_finish_check else result_status
+                ),
+                is_finish_check=is_finish_check,
+                check_reason=str(action.get("reason") or ""),
+                check_missing=[
+                    str(item) for item in check_missing if item
+                ],
                 message=message,
                 message_preview=_message_preview(message),
                 message_is_long=_message_is_long(message),

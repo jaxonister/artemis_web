@@ -19,6 +19,7 @@ class ErrorType(str, Enum):
     NAVIGATION_ERROR = "navigation_error"
     CUSTOM_JS_ERROR = "custom_js_error"
     OCR_ERROR = "ocr_error"
+    ANTI_BOT_BLOCKED = "anti_bot_blocked"
     LLM_ERROR = "llm_error"
     UNKNOWN = "unknown"
 

@@ -22,6 +22,16 @@ def _disable_custom_js_by_default(monkeypatch) -> None:
     )
 
 
+@pytest.fixture(autouse=True)
+def _disable_finish_check_and_force_exit(monkeypatch) -> None:
+    """默认关闭完成校验与 CLI 强制退出，避免影响既有用例。
+
+    完成校验/强制退出的专项用例在测试体内自行打开。
+    """
+    monkeypatch.setattr(settings, "ARTEMIS_WEB_FINISH_CHECK", False)
+    monkeypatch.setattr(settings, "ARTEMIS_WEB_CLI_FORCE_EXIT", False)
+
+
 @pytest.fixture
 async def driver(monkeypatch) -> AsyncIterator[PlaywrightDriver]:
     """启动无头 Chromium 驱动，测试结束后关闭。"""

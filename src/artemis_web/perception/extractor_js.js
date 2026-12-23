@@ -62,6 +62,14 @@
     if (element.hasAttribute("onclick")) {
       return true;
     }
+    if (element.getAttribute("draggable") === "true") {
+      return true;
+    }
+    const marker = `${element.id || ""} ${element.className || ""}`
+      .toLowerCase();
+    if (marker.includes("draggable")) {
+      return true;
+    }
     return false;
   };
 
@@ -337,6 +345,7 @@
       checked: Boolean(element.checked),
       is_enabled: !element.disabled,
       is_visible: true,
+      is_draggable: element.getAttribute("draggable") === "true",
       allows_coordinate_fallback: tag === "canvas",
       container: isModal ? `dialog: ${modalTitle}` : "",
       css_path: buildPath(element),

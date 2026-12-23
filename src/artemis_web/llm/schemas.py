@@ -21,6 +21,7 @@ class ClickAction(BaseActionModel):
     action: Literal["click"] = "click"
     ref: str
     force: bool = False
+    dialog_text: str | None = None
 
 
 class FillAction(BaseActionModel):
@@ -143,7 +144,7 @@ class CheckAction(BaseActionModel):
 
     action: Literal["check"] = "check"
     ref: str
-    checked: bool
+    checked: bool = True
 
 
 class HoverAction(BaseActionModel):
@@ -212,6 +213,7 @@ class SequenceStep(BaseModel):
     text: str = ""
     key: str = ""
     reason: str = ""
+    dialog_text: str | None = None
 
 
 class ClickSequenceAction(BaseActionModel):
@@ -263,9 +265,11 @@ class ReadAction(BaseActionModel):
         "url",
         "count",
         "alerts",
+        "table",
     ] = "text"
     ref: str | None = None
     attribute: str | None = None
+    frame_index: int | None = None
 
 
 class WaitAction(BaseActionModel):

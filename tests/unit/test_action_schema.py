@@ -15,6 +15,7 @@ from artemis_web.llm.schemas import (
     NavigateAction,
     OcrAction,
     PressKeyAction,
+    ReadAction,
     RequestHumanAction,
     ScrollAction,
     SelectAction,
@@ -32,6 +33,36 @@ def test_parse_click_action() -> None:
     assert isinstance(action, ClickAction)
     assert action.ref == "e1"
     assert action.reason == "点登录"
+
+
+def test_parse_click_with_dialog_text() -> None:
+    """点击动作应支持 prompt 输入文本。"""
+    action = parse_action(
+        {
+            "action": "click",
+            "ref": "e1",
+            "dialog_text": "Artemis",
+        }
+    )
+    assert isinstance(action, ClickAction)
+    assert action.dialog_text == "Artemis"
+
+
+def test_parse_check_without_checked_defaults_true() -> None:
+    """check 省略 checked 时默认勾选。"""
+    action = parse_action({"action": "check", "ref": "e1"})
+    assert isinstance(action, CheckAction)
+    assert action.checked is True
+
+
+def test_parse_read_table_and_frame() -> None:
+    """读取动作应支持表格与 frame_index。"""
+    action = parse_action(
+        {"action": "read", "kind": "table", "frame_index": 1}
+    )
+    assert isinstance(action, ReadAction)
+    assert action.kind == "table"
+    assert action.frame_index == 1
 
 
 def test_parse_finish_action() -> None:
