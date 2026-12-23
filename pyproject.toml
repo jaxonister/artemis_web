@@ -6,7 +6,9 @@ build-backend = "setuptools.build_meta"
 name = "artemis-web"
 version = "0.1.0"
 description = "基于 Playwright 的 Web 自动化 AI 引擎"
-readme = "readme.md"
+readme = "README.md"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "playwright>=1.49",

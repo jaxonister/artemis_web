@@ -1,5 +1,9 @@
 # ARTEMIS Web
 
+[English](README.md) | 简体中文
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 > 参考 ARTEMIS 思路、以 Playwright 为底层引擎的 Web 自动化系统。
 
 ## 功能介绍
@@ -131,3 +135,8 @@ src/artemis_web/
 ├── mcp/           MCP Server
 └── cli/           命令行
 ```
+
+## 许可证
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)，
+SPDX 标识：`LicenseRef-MITNC-1.0`。
