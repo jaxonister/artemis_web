@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trace, screenshots, Markdown/HTML/JSON reports, replay, and pytest codegen
 - Bilingual English/Chinese README and documentation
 - MIT + NO CLAUDE License (MITNC-1.0)
-- GitHub Actions release workflow triggered by `v*` tags
+- GitHub Actions release workflow triggered by tags
 
-[Unreleased]: https://github.com/jaxonister/artemis_web/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/jaxonister/artemis_web/releases/tag/v0.1.0
+[Unreleased]: https://github.com/jaxonister/artemis_web/compare/0.1.0...HEAD
+[0.1.0]: https://github.com/jaxonister/artemis_web/releases/tag/0.1.0

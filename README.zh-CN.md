@@ -28,7 +28,6 @@ ARTEMIS Web 是一套基于 Playwright 的 AI Web 自动化引擎。用自然语
 - [项目结构](#项目结构)
 - [开发与测试](#开发与测试)
 - [贡献与安全](#贡献与安全)
-- [发布打包](#发布打包)
 - [许可证](#许可证)
 
 ## 项目概览
@@ -406,22 +405,6 @@ pytest tests/integration/test_ceshiren_live.py -v -s
 4. 不要在 Issue、trace、截图或日志中包含密钥、Token 或敏感业务数据。
 
 安全相关问题请避免在公开 Issue 中粘贴密钥或可利用细节。
-
-## 发布打包
-
-推送版本标签（例如 `v0.1.0`）会触发 GitHub Actions 工作流
-`.github/workflows/release.yml`：
-
-1. 使用 `python -m build` 构建源码包与 wheel；
-2. 将构建产物上传为 workflow artifact；
-3. 创建 GitHub Release 并附加构建文件。
-
-本地创建发布标签：
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
 
 ## 许可证
 

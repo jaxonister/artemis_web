@@ -6,11 +6,11 @@
 
 ## 版本标签
 
-推送匹配 `v*` 的标签触发发布流程：
+推送任意标签即可触发发布流程，例如：
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag 0.1.0
+git push origin 0.1.0
 ```
 
 ## GitHub Actions 工作流

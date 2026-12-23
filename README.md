@@ -30,7 +30,6 @@ test code.
 - [Project Structure](#project-structure)
 - [Development and Testing](#development-and-testing)
 - [Contributing and Security](#contributing-and-security)
-- [Release Packaging](#release-packaging)
 - [License](#license)
 
 ## Overview
@@ -428,22 +427,6 @@ Issues and pull requests are welcome. Before opening a PR:
 
 For security-sensitive reports, avoid posting secrets or exploitable details in a
 public issue.
-
-## Release Packaging
-
-Pushing a version tag such as `v0.1.0` triggers the GitHub Actions workflow
-`.github/workflows/release.yml`, which:
-
-1. Builds the source distribution and wheel with `python -m build`.
-2. Uploads the packages as workflow artifacts.
-3. Creates a GitHub Release with the built files attached.
-
-To create a release locally:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
 
 ## License
 

@@ -6,11 +6,11 @@ English | [简体中文](../zh-CN/development/release.md)
 
 ## Version Tags
 
-Releases are triggered by pushing a tag matching `v*`:
+Releases are triggered by pushing any tag, for example:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag 0.1.0
+git push origin 0.1.0
 ```
 
 ## GitHub Actions Workflow
