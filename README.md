@@ -350,195 +350,47 @@ Replay stops at the first failed step and reports its step number.
 
 ## Business Validation Videos
 
+Full recordings are available on the [GitHub Pages player](https://jaxonister.github.io/artemis_web/videos/) (anchored per video).
+
 These recordings are the main browser videos from the latest full business
 validation run of `artemis-web` against real public websites: 14 natural-language
 tasks, **13 PASSED + 1 XFAIL** (Mercury Tours: the external site currently has
-no available seats, so the task fails honestly and is marked XFAIL). Videos are
-stored in [`docs/videos/business/`](docs/videos/business/); each entry provides
-an inline player and a direct link fallback for renderers that do not embed
-video.
+no available seats, so the task fails honestly and is marked XFAIL). The MP4
+files are stored in `docs/videos/business/` and can be played on the GitHub
+Pages player linked above.
 
 | # | Site | Task scope | Result | Video |
 | --- | --- | --- | --- | --- |
-| 1 | Advantage Online Shopping | Wait for SPA home → LAPTOPS → HP Chromebook quantity 2 → verify cart name, quantity and $599.98 (no payment) | PASSED | [Open](docs/videos/business/01-advantage-online-shopping.webm) |
-| 2 | Automation Exercise | Register new user → search Blue Top → add quantity 2 to cart → verify name, quantity and Rs. 1000 total | PASSED | [Open](docs/videos/business/02-automation-exercise.webm) |
-| 3 | Conduit | Register user → publish article with title, body and tag `automaton` → verify article detail and My Posts list | PASSED | [Open](docs/videos/business/03-conduit.webm) |
-| 4 | DemoQA Practice Form | Fill all Practice Form fields (name, email, gender, mobile, date, subjects, hobbies, address, state/city) → submit → verify confirmation modal | PASSED | [Open](docs/videos/business/04-demoqa-practice-form.webm) |
-| 5 | DemoQA Nested Frames | Verify main → `frame1` → child frame three-level nesting, parent/child text and isolation → verify again after refresh | PASSED | [Open](docs/videos/business/05-demoqa-nested-frames.webm) |
-| 6 | Expand Testing Notes | Register and sign in → create Work note → edit title → verify updated title and description in list | PASSED | [Open](docs/videos/business/06-expand-testing-notes.webm) |
-| 7 | GlobalSQA Banking | Bank Manager adds customer and opens account → customer logs in → deposit 100 → verify balance and transaction record | PASSED | [Open](docs/videos/business/07-globalsqa-banking.webm) |
-| 8 | GlobalSQA Frames And Windows | Safely dismiss Google vignette overlay → wait for lazy-loaded iFrame Trainings content and click training link → open/close New Tab and New Window (record actual behavior) | PASSED | [Open](docs/videos/business/08-globalsqa-frames-and-windows.webm) |
-| 9 | Mercury Tours | Register → SIGN-ON login → round-trip flight search New York → San Francisco; external site reports no seats available | XFAIL | [Open](docs/videos/business/09-mercury-tours.webm) |
-| 10 | OrangeHRM | Admin login → PIM Add Employee → Save → search the employee in Employee List | PASSED | [Open](docs/videos/business/10-orangehrm.webm) |
-| 11 | ParaBank | Register → open SAVINGS account → transfer $10 → verify "Transfer Complete!", balances and activity record | PASSED | [Open](docs/videos/business/11-parabank.webm) |
-| 12 | SauceDemo | Standard user login → sort price high to low → add first two items → cart check → Checkout/Finish → verify "Thank you for your order!" | PASSED | [Open](docs/videos/business/12-saucedemo.webm) |
-| 13 | TestMu Nested Frames | Verify four sibling frames (top/left/right/bottom) plus `frame-inner` inside `frame-right`, content/hierarchy and restore after refresh | PASSED | [Open](docs/videos/business/13-testmu-nested-frames.webm) |
-| 14 | TestMu Playground | Simple Form input "Hello Artemis" echo → adjust first Drag & Drop Slider to 95 and verify output | PASSED | [Open](docs/videos/business/14-testmu-playground.webm) |
-
-<details>
-<summary>01. Advantage Online Shopping — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/01-advantage-online-shopping.webm"></video>
-
-[Open / download video](docs/videos/business/01-advantage-online-shopping.webm)
-
-</details>
-
-<details>
-<summary>02. Automation Exercise — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/02-automation-exercise.webm"></video>
-
-[Open / download video](docs/videos/business/02-automation-exercise.webm)
-
-</details>
-
-<details>
-<summary>03. Conduit — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/03-conduit.webm"></video>
-
-[Open / download video](docs/videos/business/03-conduit.webm)
-
-</details>
-
-<details>
-<summary>04. DemoQA Practice Form — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/04-demoqa-practice-form.webm"></video>
-
-[Open / download video](docs/videos/business/04-demoqa-practice-form.webm)
-
-</details>
-
-<details>
-<summary>05. DemoQA Nested Frames — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/05-demoqa-nested-frames.webm"></video>
-
-[Open / download video](docs/videos/business/05-demoqa-nested-frames.webm)
-
-</details>
-
-<details>
-<summary>06. Expand Testing Notes — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/06-expand-testing-notes.webm"></video>
-
-[Open / download video](docs/videos/business/06-expand-testing-notes.webm)
-
-</details>
-
-<details>
-<summary>07. GlobalSQA Banking — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/07-globalsqa-banking.webm"></video>
-
-[Open / download video](docs/videos/business/07-globalsqa-banking.webm)
-
-</details>
-
-<details>
-<summary>08. GlobalSQA Frames And Windows — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/08-globalsqa-frames-and-windows.webm"></video>
-
-[Open / download video](docs/videos/business/08-globalsqa-frames-and-windows.webm)
-
-</details>
-
-<details>
-<summary>09. Mercury Tours — XFAIL (external site has no available seats)</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/09-mercury-tours.webm"></video>
-
-[Open / download video](docs/videos/business/09-mercury-tours.webm)
-
-</details>
-
-<details>
-<summary>10. OrangeHRM — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/10-orangehrm.webm"></video>
-
-[Open / download video](docs/videos/business/10-orangehrm.webm)
-
-</details>
-
-<details>
-<summary>11. ParaBank — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/11-parabank.webm"></video>
-
-[Open / download video](docs/videos/business/11-parabank.webm)
-
-</details>
-
-<details>
-<summary>12. SauceDemo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/12-saucedemo.webm"></video>
-
-[Open / download video](docs/videos/business/12-saucedemo.webm)
-
-</details>
-
-<details>
-<summary>13. TestMu Nested Frames — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/13-testmu-nested-frames.webm"></video>
-
-[Open / download video](docs/videos/business/13-testmu-nested-frames.webm)
-
-</details>
-
-<details>
-<summary>14. TestMu Playground — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/14-testmu-playground.webm"></video>
-
-[Open / download video](docs/videos/business/14-testmu-playground.webm)
-
-</details>
+| 1 | Advantage Online Shopping | Wait for SPA home → LAPTOPS → HP Chromebook quantity 2 → verify cart name, quantity and $599.98 (no payment) | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-01) |
+| 2 | Automation Exercise | Register new user → search Blue Top → add quantity 2 to cart → verify name, quantity and Rs. 1000 total | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-02) |
+| 3 | Conduit | Register user → publish article with title, body and tag `automaton` → verify article detail and My Posts list | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-03) |
+| 4 | DemoQA Practice Form | Fill all Practice Form fields (name, email, gender, mobile, date, subjects, hobbies, address, state/city) → submit → verify confirmation modal | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-04) |
+| 5 | DemoQA Nested Frames | Verify main → `frame1` → child frame three-level nesting, parent/child text and isolation → verify again after refresh | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-05) |
+| 6 | Expand Testing Notes | Register and sign in → create Work note → edit title → verify updated title and description in list | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-06) |
+| 7 | GlobalSQA Banking | Bank Manager adds customer and opens account → customer logs in → deposit 100 → verify balance and transaction record | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-07) |
+| 8 | GlobalSQA Frames And Windows | Safely dismiss Google vignette overlay → wait for lazy-loaded iFrame Trainings content and click training link → open/close New Tab and New Window (record actual behavior) | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-08) |
+| 9 | Mercury Tours | Register → SIGN-ON login → round-trip flight search New York → San Francisco; external site reports no seats available | XFAIL | [Play](https://jaxonister.github.io/artemis_web/videos/#video-09) |
+| 10 | OrangeHRM | Admin login → PIM Add Employee → Save → search the employee in Employee List | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-10) |
+| 11 | ParaBank | Register → open SAVINGS account → transfer $10 → verify "Transfer Complete!", balances and activity record | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-11) |
+| 12 | SauceDemo | Standard user login → sort price high to low → add first two items → cart check → Checkout/Finish → verify "Thank you for your order!" | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-12) |
+| 13 | TestMu Nested Frames | Verify four sibling frames (top/left/right/bottom) plus `frame-inner` inside `frame-right`, content/hierarchy and restore after refresh | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-13) |
+| 14 | TestMu Playground | Simple Form input "Hello Artemis" echo → adjust first Drag & Drop Slider to 95 and verify output | PASSED | [Play](https://jaxonister.github.io/artemis_web/videos/#video-14) |
 
 ### Complex Business Workflow Validation (50+ Steps)
 
-In addition to the 14 business validation runs above, these are the successful recordings for 3 complex 50+ step natural-language tasks.
+Full recordings are available on the [GitHub Pages player](https://jaxonister.github.io/artemis_web/videos/) (anchored per video).
+
+In addition to the 14 business validation runs above, these are the successful
+recordings for 3 complex 50+ step natural-language tasks, stored as MP4 files in
+`docs/videos/business/` and playable on the GitHub Pages player.
 
 | # | Site | Task Steps | Result | Video |
 | --- | --- | --- | --- | --- |
-| 15 | Snipe-IT Demo | Sign in → create Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout to the user and verify user assets → create and check out an accessory, create a license and assign a seat → run Audit → Check in and verify History/Activity | PASSED (172 steps) | [Open](docs/videos/business/15-snipe-it.webm) |
-| 16 | SuiteCRM Demo | Sign in → create Account / Contact / Lead / Opportunity / Quote → create Opportunity-linked Task / Call / Meeting → move the Opportunity through stages to Closed Won → verify Account relationships and searches across modules | PASSED (198 steps) | [Open](docs/videos/business/16-suitecrm.webm) |
-| 17 | Dolibarr Demo | Select the demo configuration and sign in → create Third party / Contact / Product → create and Validate a proposal → convert to Sales order → convert to Customer invoice (set Payment Terms first if empty, then Validate) → record payment → create Project and Task and verify amounts/links | PASSED* (191 steps) | [Open](docs/videos/business/17-dolibarr.webm) |
+| 15 | Snipe-IT Demo | Sign in → create Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout to the user and verify user assets → create and check out an accessory, create a license and assign a seat → run Audit → Check in and verify History/Activity | PASSED (172 steps) | [Play](https://jaxonister.github.io/artemis_web/videos/#video-15) |
+| 16 | SuiteCRM Demo | Sign in → create Account / Contact / Lead / Opportunity / Quote → create Opportunity-linked Task / Call / Meeting → move the Opportunity through stages to Closed Won → verify Account relationships and searches across modules | PASSED (198 steps) | [Play](https://jaxonister.github.io/artemis_web/videos/#video-16) |
+| 17 | Dolibarr Demo | Select the demo configuration and sign in → create Third party / Contact / Product → create and Validate a proposal → convert to Sales order → convert to Customer invoice (set Payment Terms first if empty, then Validate) → record payment → create Project and Task and verify amounts/links | PASSED* (191 steps) | [Play](https://jaxonister.github.io/artemis_web/videos/#video-17) |
 
 \* On the Dolibarr demo site, invoice `Validate` can remain in Draft due to the external `BLOCKEDLOG_HMAC_KEY` server configuration error. The task records the error once, skips payment, completes the remaining Project/Task work, and passes finish verification with an honest summary. See the Dolibarr invoice verification note in `tests/business/README.md`.
-
-<details>
-<summary>15. Snipe-IT Demo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/15-snipe-it.webm"></video>
-
-[Open / download video](docs/videos/business/15-snipe-it.webm)
-
-</details>
-
-<details>
-<summary>16. SuiteCRM Demo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/16-suitecrm.webm"></video>
-
-[Open / download video](docs/videos/business/16-suitecrm.webm)
-
-</details>
-
-<details>
-<summary>17. Dolibarr Demo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/17-dolibarr.webm"></video>
-
-[Open / download video](docs/videos/business/17-dolibarr.webm)
-
-</details>
 
 ## Troubleshooting
 

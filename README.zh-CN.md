@@ -335,193 +335,44 @@ artemis-web replay <task_id> --headed
 
 ## 业务验证视频
 
+完整录屏可通过 [GitHub Pages 在线播放页](https://jaxonister.github.io/artemis_web/videos/) 查看（支持逐条跳转）。
+
 以下录屏来自 `artemis-web` 最近一次对真实公开站点的全量业务验证运行：共 14 条
 自然语言任务，**13 PASSED + 1 XFAIL**（Mercury Tours 因外部站点当前无可用座位，
-任务如实失败并标记 XFAIL）。视频统一存放于
-[`docs/videos/business/`](docs/videos/business/)，每条均提供页内播放器，并附
-直接链接作为不嵌入视频的渲染环境的回退入口。
+任务如实失败并标记 XFAIL）。MP4 视频统一存放于 `docs/videos/business/`，下表可直接跳转到
+GitHub Pages 在线播放页对应条目。
 
 | 序号 | 站点 | 测试范围 | 结果 | 视频 |
 | --- | --- | --- | --- | --- |
-| 1 | Advantage Online Shopping | 等待 SPA 首页 → LAPTOPS → HP Chromebook 数量 2 加购 → 校验购物车名称、数量与 $599.98（不支付） | PASSED | [查看](docs/videos/business/01-advantage-online-shopping.webm) |
-| 2 | Automation Exercise | 注册新用户 → 搜索 Blue Top → 数量 2 加购 → 校验名称、数量与总价 Rs. 1000 | PASSED | [查看](docs/videos/business/02-automation-exercise.webm) |
-| 3 | Conduit | 注册用户 → 发布含标题、正文与标签 `automaton` 的文章 → 校验详情页与 My Posts 列表 | PASSED | [查看](docs/videos/business/03-conduit.webm) |
-| 4 | DemoQA Practice Form | 填写全部表单字段（姓名、邮箱、性别、手机、日期、科目、爱好、地址、州与城市）→ 提交 → 校验确认弹窗 | PASSED | [查看](docs/videos/business/04-demoqa-practice-form.webm) |
-| 5 | DemoQA Nested Frames | 校验主页面 → `frame1` → 子 frame 三层嵌套、父子文本与隔离 → 刷新后再次校验 | PASSED | [查看](docs/videos/business/05-demoqa-nested-frames.webm) |
-| 6 | Expand Testing Notes | 注册并登录 → 新建 Work 笔记 → 编辑标题 → 校验列表中的新标题与描述 | PASSED | [查看](docs/videos/business/06-expand-testing-notes.webm) |
-| 7 | GlobalSQA Banking | 经理新增客户并开户 → 客户登录 → 存款 100 → 校验余额与交易记录 | PASSED | [查看](docs/videos/business/07-globalsqa-banking.webm) |
-| 8 | GlobalSQA Frames And Windows | 安全处理 Google vignette 遮罩 → 等待 iFrame 懒加载的 Trainings 内容并点击培训链接 → 打开/关闭 New Tab 与 New Window（如实记录实际行为） | PASSED | [查看](docs/videos/business/08-globalsqa-frames-and-windows.webm) |
-| 9 | Mercury Tours | 注册 → SIGN-ON 登录 → New York 至 San Francisco 往返航班查询；外部站点显示无可用座位 | XFAIL | [查看](docs/videos/business/09-mercury-tours.webm) |
-| 10 | OrangeHRM | Admin 登录 → PIM 新增员工并保存 → 在 Employee List 搜索校验 | PASSED | [查看](docs/videos/business/10-orangehrm.webm) |
-| 11 | ParaBank | 注册 → 开立储蓄账户 → 转账 $10 → 校验 "Transfer Complete!"、余额与流水 | PASSED | [查看](docs/videos/business/11-parabank.webm) |
-| 12 | SauceDemo | 标准用户登录 → 价格从高到低排序 → 加购前两件商品 → 购物车确认 → Checkout/Finish → 校验 "Thank you for your order!" | PASSED | [查看](docs/videos/business/12-saucedemo.webm) |
-| 13 | TestMu Nested Frames | 校验 4 个同级 frame（top/left/right/bottom）及 `frame-right` 内嵌 `frame-inner` 的内容、层级与刷新恢复 | PASSED | [查看](docs/videos/business/13-testmu-nested-frames.webm) |
-| 14 | TestMu Playground | Simple Form 输入 "Hello Artemis" 回显 → 将第一个 Drag & Drop Slider 调到 95 并校验输出 | PASSED | [查看](docs/videos/business/14-testmu-playground.webm) |
-
-<details>
-<summary>01. Advantage Online Shopping — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/01-advantage-online-shopping.webm"></video>
-
-[查看/下载视频](docs/videos/business/01-advantage-online-shopping.webm)
-
-</details>
-
-<details>
-<summary>02. Automation Exercise — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/02-automation-exercise.webm"></video>
-
-[查看/下载视频](docs/videos/business/02-automation-exercise.webm)
-
-</details>
-
-<details>
-<summary>03. Conduit — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/03-conduit.webm"></video>
-
-[查看/下载视频](docs/videos/business/03-conduit.webm)
-
-</details>
-
-<details>
-<summary>04. DemoQA Practice Form — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/04-demoqa-practice-form.webm"></video>
-
-[查看/下载视频](docs/videos/business/04-demoqa-practice-form.webm)
-
-</details>
-
-<details>
-<summary>05. DemoQA Nested Frames — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/05-demoqa-nested-frames.webm"></video>
-
-[查看/下载视频](docs/videos/business/05-demoqa-nested-frames.webm)
-
-</details>
-
-<details>
-<summary>06. Expand Testing Notes — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/06-expand-testing-notes.webm"></video>
-
-[查看/下载视频](docs/videos/business/06-expand-testing-notes.webm)
-
-</details>
-
-<details>
-<summary>07. GlobalSQA Banking — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/07-globalsqa-banking.webm"></video>
-
-[查看/下载视频](docs/videos/business/07-globalsqa-banking.webm)
-
-</details>
-
-<details>
-<summary>08. GlobalSQA Frames And Windows — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/08-globalsqa-frames-and-windows.webm"></video>
-
-[查看/下载视频](docs/videos/business/08-globalsqa-frames-and-windows.webm)
-
-</details>
-
-<details>
-<summary>09. Mercury Tours — XFAIL（外部站点无可用座位）</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/09-mercury-tours.webm"></video>
-
-[查看/下载视频](docs/videos/business/09-mercury-tours.webm)
-
-</details>
-
-<details>
-<summary>10. OrangeHRM — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/10-orangehrm.webm"></video>
-
-[查看/下载视频](docs/videos/business/10-orangehrm.webm)
-
-</details>
-
-<details>
-<summary>11. ParaBank — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/11-parabank.webm"></video>
-
-[查看/下载视频](docs/videos/business/11-parabank.webm)
-
-</details>
-
-<details>
-<summary>12. SauceDemo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/12-saucedemo.webm"></video>
-
-[查看/下载视频](docs/videos/business/12-saucedemo.webm)
-
-</details>
-
-<details>
-<summary>13. TestMu Nested Frames — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/13-testmu-nested-frames.webm"></video>
-
-[查看/下载视频](docs/videos/business/13-testmu-nested-frames.webm)
-
-</details>
-
-<details>
-<summary>14. TestMu Playground — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/14-testmu-playground.webm"></video>
-
-[查看/下载视频](docs/videos/business/14-testmu-playground.webm)
-
-</details>
+| 1 | Advantage Online Shopping | 等待 SPA 首页 → LAPTOPS → HP Chromebook 数量 2 加购 → 校验购物车名称、数量与 $599.98（不支付） | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-01) |
+| 2 | Automation Exercise | 注册新用户 → 搜索 Blue Top → 数量 2 加购 → 校验名称、数量与总价 Rs. 1000 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-02) |
+| 3 | Conduit | 注册用户 → 发布含标题、正文与标签 `automaton` 的文章 → 校验详情页与 My Posts 列表 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-03) |
+| 4 | DemoQA Practice Form | 填写全部表单字段（姓名、邮箱、性别、手机、日期、科目、爱好、地址、州与城市）→ 提交 → 校验确认弹窗 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-04) |
+| 5 | DemoQA Nested Frames | 校验主页面 → `frame1` → 子 frame 三层嵌套、父子文本与隔离 → 刷新后再次校验 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-05) |
+| 6 | Expand Testing Notes | 注册并登录 → 新建 Work 笔记 → 编辑标题 → 校验列表中的新标题与描述 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-06) |
+| 7 | GlobalSQA Banking | 经理新增客户并开户 → 客户登录 → 存款 100 → 校验余额与交易记录 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-07) |
+| 8 | GlobalSQA Frames And Windows | 安全处理 Google vignette 遮罩 → 等待 iFrame 懒加载的 Trainings 内容并点击培训链接 → 打开/关闭 New Tab 与 New Window（如实记录实际行为） | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-08) |
+| 9 | Mercury Tours | 注册 → SIGN-ON 登录 → New York 至 San Francisco 往返航班查询；外部站点显示无可用座位 | XFAIL | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-09) |
+| 10 | OrangeHRM | Admin 登录 → PIM 新增员工并保存 → 在 Employee List 搜索校验 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-10) |
+| 11 | ParaBank | 注册 → 开立储蓄账户 → 转账 $10 → 校验 "Transfer Complete!"、余额与流水 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-11) |
+| 12 | SauceDemo | 标准用户登录 → 价格从高到低排序 → 加购前两件商品 → 购物车确认 → Checkout/Finish → 校验 "Thank you for your order!" | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-12) |
+| 13 | TestMu Nested Frames | 校验 4 个同级 frame（top/left/right/bottom）及 `frame-right` 内嵌 `frame-inner` 的内容、层级与刷新恢复 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-13) |
+| 14 | TestMu Playground | Simple Form 输入 "Hello Artemis" 回显 → 将第一个 Drag & Drop Slider 调到 95 并校验输出 | PASSED | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-14) |
 
 ### 复杂业务流程验证（50+ 步）
 
-在原有 14 条业务验证之外，补充以下 3 条 50+ 步复杂站点自然语言任务的执行成功录屏。
+完整录屏可通过 [GitHub Pages 在线播放页](https://jaxonister.github.io/artemis_web/videos/) 查看（支持逐条跳转）。
+
+在原有 14 条业务验证之外，补充以下 3 条 50+ 步复杂站点自然语言任务的执行成功录屏，
+MP4 视频存放于 `docs/videos/business/`，可在 GitHub Pages 在线播放页直接播放。
 
 | 序号 | 站点 | 任务步骤 | 结果 | 视频 |
 | --- | --- | --- | --- | --- |
-| 15 | Snipe-IT Demo | 登录 → 创建 Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout 给用户并确认用户资产 → 创建配件并领用、创建许可并分配 Seat → 执行 Audit → Check in 归还并核对 History/Activity | PASSED（172 步） | [查看](docs/videos/business/15-snipe-it.webm) |
-| 16 | SuiteCRM Demo | 登录 → 创建 Account / Contact / Lead / Opportunity / Quote → 创建关联商机的 Task / Call / Meeting → 商机阶段逐步推进至 Closed Won → 核对客户关联记录与各模块搜索 | PASSED（198 步） | [查看](docs/videos/business/16-suitecrm.webm) |
-| 17 | Dolibarr Demo | 选择演示配置登录 → 创建 Third party / Contact / Product → 创建报价单并 Validate → 转 Sales order → 转 Customer invoice（Payment Terms 为空先设置再 Validate）→ 登记收款 → 创建 Project 与 Task 并核对关联金额状态 | PASSED\*（191 步） | [查看](docs/videos/business/17-dolibarr.webm) |
+| 15 | Snipe-IT Demo | 登录 → 创建 Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout 给用户并确认用户资产 → 创建配件并领用、创建许可并分配 Seat → 执行 Audit → Check in 归还并核对 History/Activity | PASSED（172 步） | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-15) |
+| 16 | SuiteCRM Demo | 登录 → 创建 Account / Contact / Lead / Opportunity / Quote → 创建关联商机的 Task / Call / Meeting → 商机阶段逐步推进至 Closed Won → 核对客户关联记录与各模块搜索 | PASSED（198 步） | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-16) |
+| 17 | Dolibarr Demo | 选择演示配置登录 → 创建 Third party / Contact / Product → 创建报价单并 Validate → 转 Sales order → 转 Customer invoice（Payment Terms 为空先设置再 Validate）→ 登记收款 → 创建 Project 与 Task 并核对关联金额状态 | PASSED\*（191 步） | [在线播放](https://jaxonister.github.io/artemis_web/videos/#video-17) |
 
 \* Dolibarr 演示站发票 `Validate` 仍可能因服务端 `BLOCKEDLOG_HMAC_KEY` 配置错误保持 Draft；任务按约定记录一次错误后跳过收款、继续完成项目与任务并如实总结，完成校验通过。详见 `tests/business/README.md` 的 Dolibarr 发票验证说明。
-
-<details>
-<summary>15. Snipe-IT Demo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/15-snipe-it.webm"></video>
-
-[查看/下载视频](docs/videos/business/15-snipe-it.webm)
-
-</details>
-
-<details>
-<summary>16. SuiteCRM Demo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/16-suitecrm.webm"></video>
-
-[查看/下载视频](docs/videos/business/16-suitecrm.webm)
-
-</details>
-
-<details>
-<summary>17. Dolibarr Demo — PASSED</summary>
-
-<video controls preload="metadata" width="720" src="docs/videos/business/17-dolibarr.webm"></video>
-
-[查看/下载视频](docs/videos/business/17-dolibarr.webm)
-
-</details>
 
 ## 常见问题
 
