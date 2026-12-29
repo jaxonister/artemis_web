@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>日期组件</title>
+  <style>
+    [hidden] { display: none !important; }
+    .calendar-panel {
+      margin-top: 4px;
+      border: 1px solid #ccc;
+      padding: 8px;
+    }
+    .calendar-grid,
+    .day-grid {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>日期组件</h1>
+
+  <label>原生日期
+    <input id="native-date" type="date" aria-label="原生日期">
+  </label>
+  <br>
+  <label>原生日期时间
+    <input id="native-datetime" type="datetime-local"
+           aria-label="原生日期时间">
+  </label>
+  <br>
+  <label>文本日期
+    <input id="text-date" type="text" aria-label="文本日期"
+           placeholder="YYYY-MM-DD">
+  </label>
+  <br>
+
+  <button id="custom-trigger" type="button" aria-label="自定义日期"
+          aria-haspopup="dialog" onclick="openCustom()">请选择日期</button>
+  <input id="custom-value" type="text" readonly
+         aria-label="自定义日期值" value="">
+  <div id="custom-panel" class="calendar-panel" role="dialog" hidden>
+    <div class="calendar-header">2026年12月</div>
+    <div class="calendar-grid" role="grid">
+      <button type="button" role="gridcell" data-date="2026-12-23"
+              aria-label="2026-12-23" title="选择日期 2026-12-23"
+              onclick="selectCustom('2026-12-23')">23</button>
+      <button type="button" role="gridcell" data-date="2026-12-25"
+              aria-label="2026-12-25" title="选择日期 2026-12-25"
+              onclick="selectCustom('2026-12-25')">25</button>
+      <button type="button" role="gridcell"
+              aria-label="2026年12月24日" title="选择日期 2026-12-24"
+              onclick="selectCustom('2026-12-24')">24</button>
+    </div>
+  </div>
+  <p id="custom-result">尚未选择</p>
+
+  <button id="dayonly-trigger" type="button" aria-label="纯文本日期"
+          aria-haspopup="dialog" onclick="openDayOnly()">请选择日期</button>
+  <div id="dayonly-panel" class="calendar-panel" role="dialog" hidden>
+    <div class="calendar-header">2026年12月</div>
+    <div class="day-grid">
+      <button type="button" disabled
+              onclick="selectDayOnly('2026-12-24')">24</button>
+      <button type="button" role="button"
+              onclick="selectDayOnly('2026-12-23')">23</button>
+      <button type="button" role="button"
+              onclick="selectDayOnly('2026-12-24')">24</button>
+      <button type="button" role="button"
+              onclick="selectDayOnly('2026-12-25')">25</button>
+      <button type="button" role="button"
+              onclick="selectDayOnly('2026-12-26')">12月26日</button>
+    </div>
+  </div>
+  <p id="dayonly-result">尚未选择</p>
+
+  <script>
+    function openCustom() {
+      document.getElementById('custom-panel').hidden = false;
+    }
+    function selectCustom(date) {
+      document.getElementById('custom-value').value = date;
+      document.getElementById('custom-trigger').innerText = date;
+      document.getElementById('custom-result').innerText = '已选择：' + date;
+      document.getElementById('custom-panel').hidden = true;
+      window.__selectedCustomDate = date;
+    }
+    function openDayOnly() {
+      document.getElementById('dayonly-panel').hidden = false;
+    }
+    function selectDayOnly(date) {
+      document.getElementById('dayonly-trigger').innerText = date;
+      document.getElementById('dayonly-result').innerText = '已选择：' + date;
+      document.getElementById('dayonly-panel').hidden = true;
+      window.__selectedDayOnly = date;
+    }
+  </script>
+</body>
+</html>

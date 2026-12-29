@@ -199,3 +199,50 @@ def test_system_prompt_contains_memory_guidance() -> None:
     assert "同字段同值重复写入会被自动跳过" in SYSTEM_PROMPT
     assert "可选 `memory` 字段" in SYSTEM_PROMPT
     assert 'value="..."' in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_readback_evidence_guidance() -> None:
+    """系统提示词应要求关键字段读回与持久化证据确认。"""
+    assert 'read(kind="value")' in SYSTEM_PROMPT
+    assert "持久化证据" in SYSTEM_PROMPT
+    assert "只有动作没有确认不算" in SYSTEM_PROMPT
+    assert "不要假定主页面文本包含 iframe 内容" in SYSTEM_PROMPT
+    assert "手动加入/分配角色/提交/评分" in SYSTEM_PROMPT
+    assert "路径执行并读取确认结果" in SYSTEM_PROMPT
+
+
+def test_system_prompt_has_form_and_dropdown_guidance() -> None:
+    """系统提示应包含明细区展开、校验提示与 Select2 简短引导。"""
+    assert "折叠区标题" in SYSTEM_PROMPT
+    assert "添加按钮展开区域" in SYSTEM_PROMPT
+    assert "LINE ITEMS" not in SYSTEM_PROMPT
+    assert "页面校验失败" in SYSTEM_PROMPT
+    assert "Select2" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_generic_dropdown_date_and_list_rules() -> None:
+    """系统提示词应包含通用下拉、日期格式与列表逐项确认规则。"""
+    assert "原生 `<select>` 用 select" in SYSTEM_PROMPT
+    assert "role=combobox" in SYSTEM_PROMPT
+    assert "Select2" in SYSTEM_PROMPT
+    assert "不要向页面其他搜索框输入" in SYSTEM_PROMPT
+    assert "检查字段要求的日期格式" in SYSTEM_PROMPT
+    assert "每完成一项读取页面确认数量和条目" in SYSTEM_PROMPT
+
+
+def test_system_prompt_contains_default_value_and_regrade_rules() -> None:
+    """系统提示词应要求显式确认默认值与修改作答后的重评处理。"""
+    assert "不要假设默认值符合目标" in SYSTEM_PROMPT
+    assert "正确答案" in SYSTEM_PROMPT
+    assert "assert checked" in SYSTEM_PROMPT
+    assert "不要假设历史作答会自动重评" in SYSTEM_PROMPT
+    assert "重新评分/重评/重新计算成绩入口" in SYSTEM_PROMPT
+    assert "连续失败 2 次就换策略或记录现状" in SYSTEM_PROMPT
+    lowered = SYSTEM_PROMPT.lower()
+    for site_marker in (
+        "moodle",
+        "dolibarr",
+        "suitecrm",
+        "snipe",
+    ):
+        assert site_marker not in lowered

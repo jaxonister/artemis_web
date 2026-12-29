@@ -74,6 +74,45 @@ async def test_select_by_label_and_index(driver_page) -> None:
 
 
 @pytest.mark.asyncio
+async def test_select_missing_field_errors_suggest_correction(
+    driver_page,
+) -> None:
+    """select 缺字段时应指出当前 by、缺少字段与可用纠正方式。"""
+    await driver_page.set_content(
+        '<select aria-label="客户">'
+        '<option value="">请选择</option>'
+        '<option value="1">Auto</option>'
+        "</select>"
+    )
+    elements = await _elements(driver_page)
+    customer = _by_name(elements, "客户")
+    driver = PlaywrightDriver.from_page(driver_page)
+
+    with pytest.raises(ActionError) as exc_info:
+        await driver.select(customer, by="value", label="Auto")
+    message = exc_info.value.message
+    assert exc_info.value.error_type == ErrorType.UNKNOWN
+    assert 'by="value"' in message
+    assert "缺少 value" in message
+    assert 'by="label"' in message
+
+    with pytest.raises(ActionError) as exc_info:
+        await driver.select(customer, "1", by="label")
+    message = exc_info.value.message
+    assert exc_info.value.error_type == ErrorType.UNKNOWN
+    assert 'by="label"' in message
+    assert "缺少 label" in message
+    assert "label 字段" in message and "value" in message
+
+    with pytest.raises(ActionError) as exc_info:
+        await driver.select(customer, by="label")
+    message = exc_info.value.message
+    assert 'by="label"' in message
+    assert "缺少 label" in message
+    assert 'by="value"' in message
+
+
+@pytest.mark.asyncio
 async def test_click_variants(driver_page) -> None:
     """双击、右键、长按应触发对应事件。"""
     await driver_page.goto((FIXTURES / "actions.html").as_uri())
@@ -258,3 +297,29 @@ async def test_click_sequence_and_assertion_ledger(
     assertion_step = runner.transcript.steps[1]
     assert assertion_step.assertion is not None
     assert assertion_step.assertion["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_select_non_native_combobox_appends_choose_hint(
+    driver_page,
+) -> None:
+    """对非原生 select 执行 select 应保留原始错误并追加 choose 提示。"""
+    await driver_page.set_content(
+        """
+        <div id="custom-combo" role="combobox" aria-label="自定义下拉">
+          请选择
+        </div>
+        <div role="option">选项一</div>
+        """
+    )
+    elements = await _elements(driver_page)
+    custom = _by_name(elements, "自定义下拉")
+    driver = PlaywrightDriver.from_page(driver_page)
+    driver._action_timeout_ms = 500
+    with pytest.raises(ActionError) as exc_info:
+        await driver.select(custom, by="label", label="选项一")
+    message = exc_info.value.message
+    assert "目标元素不是原生 <select>" in message
+    assert "choose" in message
+    assert "click 展开" in message
+    assert "选择下拉项" in message

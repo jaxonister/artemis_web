@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>多 iframe 富文本编辑器</title>
+</head>
+<body>
+  <input id="plain-input" aria-label="普通输入" placeholder="普通输入">
+  <textarea id="plain-textarea" aria-label="普通多行输入"></textarea>
+  <iframe name="editor-one" src="/rich_editor_one.html"
+          width="520" height="120"></iframe>
+  <iframe name="editor-two" src="/rich_editor_two.html"
+          width="520" height="120"></iframe>
+  <div id="rejecting-editor" contenteditable="true"
+       aria-label="拒绝写入编辑器"
+       oninput="this.textContent = '固定内容'">初始</div>
+</body>
+</html>

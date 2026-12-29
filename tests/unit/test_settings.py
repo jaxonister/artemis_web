@@ -17,9 +17,11 @@ def test_settings_defaults(monkeypatch) -> None:
     assert settings.ARTEMIS_WEB_HIGHLIGHT_TARGET is True
     assert settings.ARTEMIS_WEB_AUTO_DISMISS_OVERLAYS is False
     assert settings.ARTEMIS_WEB_CLICK_FEEDBACK_TIMEOUT_MS == 800
+    assert settings.ARTEMIS_WEB_ACTION_TIMEOUT_MS == 10000
     assert settings.ARTEMIS_WEB_CLOSE_TIMEOUT_SECONDS == 8.0
     assert settings.ARTEMIS_WEB_BLOCK_PAGE_DETECTION is True
     assert settings.ARTEMIS_WEB_FINISH_CHECK is True
+    assert settings.ARTEMIS_WEB_FINISH_CHECK_TIMEOUT_SECONDS == 180.0
     assert settings.ARTEMIS_WEB_TASK_MEMORY is True
     assert settings.ARTEMIS_WEB_CLI_FORCE_EXIT is True
     assert settings.OCR_MODEL == ""
@@ -29,15 +31,38 @@ def test_settings_defaults(monkeypatch) -> None:
     assert settings.ARTEMIS_WEB_CUSTOM_JS_DIR == (
         PROJECT_ROOT / "filters"
     )
+    assert settings.ARTEMIS_WEB_CUSTOM_JS_EMPTY_TIMEOUT_SECONDS == 12.0
+    assert settings.ARTEMIS_WEB_CUSTOM_JS_FALLBACK_TO_BUILTIN is True
+    assert settings.ARTEMIS_WEB_STEP_TIMEOUT_SECONDS == 120.0
+    assert settings.ARTEMIS_WEB_MAX_FRAMES == 20
+    assert settings.ARTEMIS_WEB_MAX_FRAME_DEPTH == 3
 
 
 def test_settings_env_override(monkeypatch) -> None:
     """环境变量应覆盖默认值。"""
     monkeypatch.setenv("OPENAI_MODEL", "deepseek-chat")
     monkeypatch.setenv("BROWSER_HEADLESS", "false")
+    monkeypatch.setenv(
+        "ARTEMIS_WEB_CUSTOM_JS_EMPTY_TIMEOUT_SECONDS",
+        "15",
+    )
+    monkeypatch.setenv(
+        "ARTEMIS_WEB_CUSTOM_JS_FALLBACK_TO_BUILTIN",
+        "false",
+    )
+    monkeypatch.setenv("ARTEMIS_WEB_STEP_TIMEOUT_SECONDS", "45")
+    monkeypatch.setenv("ARTEMIS_WEB_FINISH_CHECK_TIMEOUT_SECONDS", "240")
+    monkeypatch.setenv("ARTEMIS_WEB_MAX_FRAMES", "8")
+    monkeypatch.setenv("ARTEMIS_WEB_MAX_FRAME_DEPTH", "2")
     settings = Settings(_env_file=None)
     assert settings.OPENAI_MODEL == "deepseek-chat"
     assert settings.BROWSER_HEADLESS is False
+    assert settings.ARTEMIS_WEB_CUSTOM_JS_EMPTY_TIMEOUT_SECONDS == 15.0
+    assert settings.ARTEMIS_WEB_CUSTOM_JS_FALLBACK_TO_BUILTIN is False
+    assert settings.ARTEMIS_WEB_STEP_TIMEOUT_SECONDS == 45.0
+    assert settings.ARTEMIS_WEB_FINISH_CHECK_TIMEOUT_SECONDS == 240.0
+    assert settings.ARTEMIS_WEB_MAX_FRAMES == 8
+    assert settings.ARTEMIS_WEB_MAX_FRAME_DEPTH == 2
 
 
 def test_relative_dirs_resolve_to_project_root() -> None:

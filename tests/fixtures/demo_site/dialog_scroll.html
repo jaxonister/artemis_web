@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>标准弹层滚动演示</title>
+  <style>
+    body { margin: 0; height: 2400px; font-family: sans-serif; }
+    dialog {
+      width: 360px;
+      padding: 16px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+    .scroll-list {
+      height: 180px;
+      overflow-y: auto;
+      border: 1px solid #ddd;
+      padding: 4px;
+    }
+    .item {
+      display: block;
+      width: 100%;
+      height: 32px;
+      margin: 2px 0;
+    }
+  </style>
+</head>
+<body>
+  <button id="background-button">背景按钮</button>
+  <div style="height: 2200px">背景长内容</div>
+  <dialog id="demo-dialog" open aria-label="选择条目弹层">
+    <h2>选择条目</h2>
+    <p id="dialog-hint">弹层说明文字（不可滚动）</p>
+    <div id="dialog-scroll" class="scroll-list" aria-label="条目列表">
+      <p id="list-intro">列表说明（不可滚动子元素）</p>
+      <div id="dialog-items"></div>
+    </div>
+    <button id="dialog-confirm">确认</button>
+  </dialog>
+  <script>
+    const container = document.getElementById("dialog-items");
+    for (let index = 1; index <= 40; index += 1) {
+      const button = document.createElement("button");
+      button.className = "item";
+      button.type = "button";
+      button.textContent = `条目 ${index}`;
+      container.appendChild(button);
+    }
+  </script>
+</body>
+</html>

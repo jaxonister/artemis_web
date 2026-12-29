@@ -46,3 +46,6 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
 pythonpath = ["src"]
+markers = [
+    "business: 外部互联网站点业务测试（默认跳过，需 --run-business 或 RUN_BUSINESS_TESTS=1）",
+]

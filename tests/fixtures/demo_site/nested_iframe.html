@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>嵌套 iframe 演示</title>
+</head>
+<body>
+  <button onclick="document.title='main-clicked'">主页面按钮</button>
+  <iframe name="outer" id="outer-frame" src="nested_outer.html" width="400" height="200"></iframe>
+  <iframe name="srcdoc-frame" id="srcdoc-frame" srcdoc="<html><body><button onclick=&quot;document.title='srcdoc-clicked'&quot;>SRC按钮</button></body></html>"></iframe>
+</body>
+</html>

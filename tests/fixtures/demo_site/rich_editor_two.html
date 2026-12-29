@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>iframe 编辑器二</title>
+  <script>
+    window.__inputEvents = 0;
+    document.addEventListener("DOMContentLoaded", function () {
+      document.designMode = "on";
+      document.body.addEventListener("input", function () {
+        window.__inputEvents += 1;
+      });
+    });
+  </script>
+</head>
+<body aria-label="右侧编辑器"><p>右侧初始正文</p></body>
+</html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>遮挡开关</title>
+  <style>
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 120px;
+      height: 32px;
+      border-radius: 16px;
+      background: #ddd;
+      cursor: pointer;
+    }
+    .switch input[type="checkbox"] {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      margin: 0;
+    }
+    .switch .track {
+      display: block;
+      height: 32px;
+      line-height: 32px;
+      padding-left: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      user-select: none;
+    }
+    .switch .cover {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: rgba(0, 0, 0, 0.001);
+    }
+  </style>
+</head>
+<body>
+  <h1>遮挡开关夹具</h1>
+  <label id="edit-mode-label" class="switch" for="edit-mode-toggle">
+    <input id="edit-mode-toggle" type="checkbox"
+           onchange="document.getElementById('edit-mode-state').textContent =
+             this.checked ? 'on' : 'off'; window.__toggled = this.checked;">
+    <span id="edit-mode-track" class="track" role="switch"
+          aria-checked="false">Edit mode</span>
+  </label>
+  <p id="edit-mode-state">off</p>
+
+  <label id="covered-label" class="switch" for="covered-toggle">
+    <input id="covered-toggle" type="checkbox"
+           onchange="document.getElementById('covered-state').textContent =
+             this.checked ? 'on' : 'off'; window.__coveredToggled = this.checked;">
+    <span id="covered-track" class="track" role="switch"
+          aria-checked="false">Covered switch</span>
+    <span class="cover" aria-hidden="true"></span>
+  </label>
+  <p id="covered-state">off</p>
+</body>
+</html>

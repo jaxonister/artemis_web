@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <title>受控 range 滑块</title>
+  </head>
+  <body>
+    <input
+      id="slider"
+      type="range"
+      min="0"
+      max="100"
+      value="5"
+      aria-label="滑块"
+    >
+    <div id="display">5</div>
+    <script>
+      // 模拟 React 受控 input：实例上的 value setter 会同步 tracker，
+      // 只有通过原型原生 setter 写入值，事件监听器才会认为状态发生变化。
+      const slider = document.getElementById("slider");
+      const display = document.getElementById("display");
+      const nativeDescriptor = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      );
+      let tracker = nativeDescriptor.get.call(slider);
+      Object.defineProperty(slider, "value", {
+        configurable: true,
+        get() {
+          return nativeDescriptor.get.call(this);
+        },
+        set(nextValue) {
+          tracker = String(nextValue);
+          nativeDescriptor.set.call(this, nextValue);
+        },
+      });
+      slider.addEventListener("input", () => {
+        const current = nativeDescriptor.get.call(slider);
+        if (current === tracker) {
+          return;
+        }
+        tracker = current;
+        display.textContent = current;
+      });
+    </script>
+  </body>
+</html>

@@ -61,3 +61,25 @@ async def test_extract_draggable_element(driver) -> None:
         element for element in elements if element.name == "Drag Me"
     )
     assert target.is_draggable is True
+
+
+@pytest.mark.asyncio
+async def test_extract_unlabeled_inputs_use_placeholder_or_name_id(
+    driver,
+) -> None:
+    """无标签输入框应回退 placeholder/title → name/id，已有 label 不覆盖。"""
+    await driver.page.set_content(
+        '<label for="named">姓名</label>'
+        '<input id="named" name="full_name" placeholder="占位名">'
+        '<input id="total_amt" type="text">'
+        '<input name="phone_pro_input" type="text">'
+    )
+    elements = await DomExtractor().extract(driver.page)
+    by_css = {element.css_path: element for element in elements}
+    assert by_css["#named"].name == "姓名"
+    assert by_css["#total_amt"].name == "total_amt"
+    assert any(
+        element.tag == "input"
+        and element.name == "phone_pro_input"
+        for element in elements
+    )

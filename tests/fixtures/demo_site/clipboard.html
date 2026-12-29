@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>剪贴板</title>
+</head>
+<body>
+  <h1>剪贴板测试</h1>
+  <input id="clip-input" aria-label="剪贴板文本" value="">
+  <button id="write-btn" type="button" onclick="writeFromInput()">写入剪贴板</button>
+  <button id="read-btn" type="button" onclick="readToOutput()">读取剪贴板</button>
+  <p id="output"></p>
+  <script>
+    async function writeFromInput() {
+      const text = document.getElementById('clip-input').value;
+      await navigator.clipboard.writeText(text);
+      document.getElementById('output').innerText = '已写入：' + text;
+      window.__clipboardWritten = text;
+    }
+    async function readToOutput() {
+      const text = await navigator.clipboard.readText();
+      document.getElementById('output').innerText = text;
+      window.__clipboardRead = text;
+    }
+  </script>
+</body>
+</html>
