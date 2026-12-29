@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Artemis Web 业务验证录屏</title>
+  <meta name="description" content="Artemis Web 对 17 个真实公开站点的自然语言业务验证录屏（14 条基础任务 + 3 条 50+ 步复杂流程）。">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #e2e5ea;
+      --text: #1c2430;
+      --muted: #5a6575;
+      --accent: #1f6feb;
+      --accent-soft: #eaf2ff;
+      --pass-bg: #e7f6ec;
+      --pass-text: #1a6b3c;
+      --xfail-bg: #fff4e0;
+      --xfail-text: #8a5300;
+      --radius: 12px;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 16px rgba(16, 24, 40, 0.05);
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      padding: 0 16px 56px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    header {
+      padding: 40px 0 24px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(1.5rem, 4vw, 2.1rem);
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+
+    .lead {
+      margin: 0 0 16px;
+      color: var(--muted);
+      max-width: 68ch;
+    }
+
+    .meta-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 0.95rem;
+    }
+
+    .meta-links a {
+      color: var(--accent);
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+
+    .meta-links a:hover { text-decoration: underline; }
+
+    nav.toc {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin: 0 0 28px;
+      box-shadow: var(--shadow);
+    }
+
+    nav.toc h2 {
+      margin: 0 0 10px;
+      font-size: 1rem;
+    }
+
+    nav.toc ol {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 4px 20px;
+    }
+
+    nav.toc a {
+      display: block;
+      padding: 3px 0;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.92rem;
+    }
+
+    nav.toc a:hover { color: var(--accent); }
+
+    .group-title {
+      margin: 32px 0 14px;
+      font-size: 1.15rem;
+      line-height: 1.35;
+    }
+
+    .group-note {
+      margin: -6px 0 16px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .cards {
+      display: grid;
+      gap: 20px;
+    }
+
+    article.card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      scroll-margin-top: 16px;
+    }
+
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      margin-bottom: 6px;
+    }
+
+    .card h3 {
+      margin: 0;
+      font-size: 1.05rem;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+
+
+    .card-meta {
+      margin: 0 0 8px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .desc {
+      margin: 0 0 14px;
+      font-size: 0.95rem;
+      overflow-wrap: anywhere;
+    }
+
+    video {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 10;
+      background: #0d1117;
+      border-radius: 8px;
+    }
+
+    .anchor-link {
+      margin: 8px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .anchor-link a { color: var(--muted); text-decoration: none; }
+    .anchor-link a:hover { color: var(--accent); text-decoration: underline; }
+
+    .footnotes {
+      margin-top: 32px;
+      padding: 16px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .footnotes p { margin: 0; }
+
+    footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    @media (max-width: 520px) {
+      header { padding-top: 28px; }
+      article.card { padding: 14px; }
+      nav.toc { padding: 14px 16px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Artemis Web 业务验证录屏</h1>
+      <p class="lead">
+        Artemis Web 针对真实公开站点的自然语言业务验证录屏，共 17 条：
+        14 条基础业务任务（含 1 条如实标记的 XFAIL），以及 3 条 50+ 步复杂业务流程任务。
+        全部视频均通过浏览器原生播放器在线播放，点击即可播放并支持全屏。
+      </p>
+      <div class="meta-links">
+        <a href="https://jaxonister.github.io/artemis_web/videos/">GitHub Pages 地址：jaxonister.github.io/artemis_web/videos/</a>
+        <a href="https://github.com/jaxonister/artemis_web">返回仓库：github.com/jaxonister/artemis_web</a>
+        <a href="https://jaxonister.github.io/artemis_web/">文档首页</a>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="视频目录">
+      <h2>目录</h2>
+      <ol>
+        <li><a href="#video-01">01. Advantage Online Shopping</a></li>
+        <li><a href="#video-02">02. Automation Exercise</a></li>
+        <li><a href="#video-03">03. Conduit</a></li>
+        <li><a href="#video-04">04. DemoQA Practice Form</a></li>
+        <li><a href="#video-05">05. DemoQA Nested Frames</a></li>
+        <li><a href="#video-06">06. Expand Testing Notes</a></li>
+        <li><a href="#video-07">07. GlobalSQA Banking</a></li>
+        <li><a href="#video-08">08. GlobalSQA Frames And Windows</a></li>
+        <li><a href="#video-09">09. Mercury Tours</a></li>
+        <li><a href="#video-10">10. OrangeHRM</a></li>
+        <li><a href="#video-11">11. ParaBank</a></li>
+        <li><a href="#video-12">12. SauceDemo</a></li>
+        <li><a href="#video-13">13. TestMu Nested Frames</a></li>
+        <li><a href="#video-14">14. TestMu Playground</a></li>
+        <li><a href="#video-15">15. Snipe-IT Demo</a></li>
+        <li><a href="#video-16">16. SuiteCRM Demo</a></li>
+        <li><a href="#video-17">17. Dolibarr Demo</a></li>
+      </ol>
+    </nav>
+
+    <main>
+      <h2 class="group-title" id="basic">基础业务验证（14 条）</h2>
+      <p class="group-note">14 条真实公开站点自然语言任务，13 条 PASSED + 1 条 XFAIL。</p>
+      <div class="cards">
+
+        <article class="card" id="video-01">
+          <div class="card-head">
+            <h3>01. Advantage Online Shopping — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">等待 SPA 首页 → LAPTOPS → HP Chromebook 数量 2 加购 → 校验购物车名称、数量与 $599.98（不支付）。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/01-advantage-online-shopping.mp4"></video>
+          <p class="anchor-link"><a href="#video-01">#video-01</a></p>
+        </article>
+
+        <article class="card" id="video-02">
+          <div class="card-head">
+            <h3>02. Automation Exercise — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">注册新用户 → 搜索 Blue Top → 数量 2 加购 → 校验名称、数量与总价 Rs. 1000。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/02-automation-exercise.mp4"></video>
+          <p class="anchor-link"><a href="#video-02">#video-02</a></p>
+        </article>
+
+        <article class="card" id="video-03">
+          <div class="card-head">
+            <h3>03. Conduit — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">注册用户 → 发布含标题、正文与标签 <code>automaton</code> 的文章 → 校验详情页与 My Posts 列表。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/03-conduit.mp4"></video>
+          <p class="anchor-link"><a href="#video-03">#video-03</a></p>
+        </article>
+
+        <article class="card" id="video-04">
+          <div class="card-head">
+            <h3>04. DemoQA Practice Form — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">填写全部表单字段（姓名、邮箱、性别、手机、日期、科目、爱好、地址、州与城市）→ 提交 → 校验确认弹窗。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/04-demoqa-practice-form.mp4"></video>
+          <p class="anchor-link"><a href="#video-04">#video-04</a></p>
+        </article>
+
+        <article class="card" id="video-05">
+          <div class="card-head">
+            <h3>05. DemoQA Nested Frames — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">校验主页面 → <code>frame1</code> → 子 frame 三层嵌套、父子文本与隔离 → 刷新后再次校验。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/05-demoqa-nested-frames.mp4"></video>
+          <p class="anchor-link"><a href="#video-05">#video-05</a></p>
+        </article>
+
+        <article class="card" id="video-06">
+          <div class="card-head">
+            <h3>06. Expand Testing Notes — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">注册并登录 → 新建 Work 笔记 → 编辑标题 → 校验列表中的新标题与描述。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/06-expand-testing-notes.mp4"></video>
+          <p class="anchor-link"><a href="#video-06">#video-06</a></p>
+        </article>
+
+        <article class="card" id="video-07">
+          <div class="card-head">
+            <h3>07. GlobalSQA Banking — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">经理新增客户并开户 → 客户登录 → 存款 100 → 校验余额与交易记录。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/07-globalsqa-banking.mp4"></video>
+          <p class="anchor-link"><a href="#video-07">#video-07</a></p>
+        </article>
+
+        <article class="card" id="video-08">
+          <div class="card-head">
+            <h3>08. GlobalSQA Frames And Windows — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">安全处理 Google vignette 遮罩 → 等待 iFrame 懒加载的 Trainings 内容并点击培训链接 → 打开/关闭 New Tab 与 New Window（如实记录实际行为）。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/08-globalsqa-frames-and-windows.mp4"></video>
+          <p class="anchor-link"><a href="#video-08">#video-08</a></p>
+        </article>
+
+        <article class="card" id="video-09">
+          <div class="card-head">
+            <h3>09. Mercury Tours — XFAIL</h3>
+          </div>
+          <p class="card-meta">基础业务验证 · 外部站点当前无可用座位</p>
+          <p class="desc">注册 → SIGN-ON 登录 → New York 至 San Francisco 往返航班查询；外部站点显示无可用座位，任务如实失败并标记 XFAIL。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/09-mercury-tours.mp4"></video>
+          <p class="anchor-link"><a href="#video-09">#video-09</a></p>
+        </article>
+
+        <article class="card" id="video-10">
+          <div class="card-head">
+            <h3>10. OrangeHRM — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">Admin 登录 → PIM 新增员工并保存 → 在 Employee List 搜索校验。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/10-orangehrm.mp4"></video>
+          <p class="anchor-link"><a href="#video-10">#video-10</a></p>
+        </article>
+
+        <article class="card" id="video-11">
+          <div class="card-head">
+            <h3>11. ParaBank — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">注册 → 开立储蓄账户 → 转账 $10 → 校验 "Transfer Complete!"、余额与流水。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/11-parabank.mp4"></video>
+          <p class="anchor-link"><a href="#video-11">#video-11</a></p>
+        </article>
+
+        <article class="card" id="video-12">
+          <div class="card-head">
+            <h3>12. SauceDemo — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">标准用户登录 → 价格从高到低排序 → 加购前两件商品 → 购物车确认 → Checkout/Finish → 校验 "Thank you for your order!"。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/12-saucedemo.mp4"></video>
+          <p class="anchor-link"><a href="#video-12">#video-12</a></p>
+        </article>
+
+        <article class="card" id="video-13">
+          <div class="card-head">
+            <h3>13. TestMu Nested Frames — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">校验 4 个同级 frame（top/left/right/bottom）及 <code>frame-right</code> 内嵌 <code>frame-inner</code> 的内容、层级与刷新恢复。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/13-testmu-nested-frames.mp4"></video>
+          <p class="anchor-link"><a href="#video-13">#video-13</a></p>
+        </article>
+
+        <article class="card" id="video-14">
+          <div class="card-head">
+            <h3>14. TestMu Playground — PASSED</h3>
+          </div>
+          <p class="card-meta">基础业务验证</p>
+          <p class="desc">Simple Form 输入 "Hello Artemis" 回显 → 将第一个 Drag &amp; Drop Slider 调到 95 并校验输出。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/14-testmu-playground.mp4"></video>
+          <p class="anchor-link"><a href="#video-14">#video-14</a></p>
+        </article>
+
+      </div>
+
+      <h2 class="group-title" id="complex">复杂业务流程验证（50+ 步，3 条）</h2>
+      <p class="group-note">3 条 50+ 步复杂站点自然语言任务的执行成功录屏。</p>
+      <div class="cards">
+
+        <article class="card" id="video-15">
+          <div class="card-head">
+            <h3>15. Snipe-IT Demo — PASSED</h3>
+          </div>
+          <p class="card-meta">复杂业务流程 · 172 步</p>
+          <p class="desc">登录 → 创建 Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout 给用户并确认用户资产 → 创建配件并领用、创建许可并分配 Seat → 执行 Audit → Check in 归还并核对 History/Activity。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/15-snipe-it.mp4"></video>
+          <p class="anchor-link"><a href="#video-15">#video-15</a></p>
+        </article>
+
+        <article class="card" id="video-16">
+          <div class="card-head">
+            <h3>16. SuiteCRM Demo — PASSED</h3>
+          </div>
+          <p class="card-meta">复杂业务流程 · 198 步</p>
+          <p class="desc">登录 → 创建 Account / Contact / Lead / Opportunity / Quote → 创建关联商机的 Task / Call / Meeting → 商机阶段逐步推进至 Closed Won → 核对客户关联记录与各模块搜索。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/16-suitecrm.mp4"></video>
+          <p class="anchor-link"><a href="#video-16">#video-16</a></p>
+        </article>
+
+        <article class="card" id="video-17">
+          <div class="card-head">
+            <h3>17. Dolibarr Demo — PASSED*</h3>
+          </div>
+          <p class="card-meta">复杂业务流程 · 191 步</p>
+          <p class="desc">选择演示配置登录 → 创建 Third party / Contact / Product → 创建报价单并 Validate → 转 Sales order → 转 Customer invoice（Payment Terms 为空先设置再 Validate）→ 登记收款 → 创建 Project 与 Task 并核对关联金额状态。</p>
+          <video controls preload="metadata" width="100%" playsinline src="business/17-dolibarr.mp4"></video>
+          <p class="anchor-link"><a href="#video-17">#video-17</a></p>
+        </article>
+
+      </div>
+
+      <div class="footnotes" id="footnotes">
+        <p>
+          * Dolibarr 演示站发票 <code>Validate</code> 仍可能因服务端 <code>BLOCKEDLOG_HMAC_KEY</code>
+          配置错误保持 Draft；任务按约定记录一次错误后跳过收款、继续完成项目与任务并如实总结，完成校验通过。
+          详见仓库 <code>tests/business/README.md</code> 的 Dolibarr 发票验证说明。
+        </p>
+      </div>
+    </main>
+
+    <footer>
+      完整文档与测试说明见 <a href="https://github.com/jaxonister/artemis_web">Artemis Web 仓库</a>。
+      播放页静态托管于 GitHub Pages，所有视频文件位于本目录的 <code>business/</code> 下。
+    </footer>
+  </div>
+</body>
+</html>
