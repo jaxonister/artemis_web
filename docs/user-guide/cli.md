@@ -39,7 +39,9 @@ Options:
 
 The task goal must include the target URL. While running, the CLI prints
 progress. If a task enters `waiting_for_human`, finish the manual step in the
-browser and press Enter to continue.
+browser and press Enter to continue. Sending `SIGTERM`/`SIGINT` stops the task
+gracefully: current status, completed steps, and `report.html`/`report.md`/
+`report.json` are written before exit.
 
 ## status / resume / stop
 

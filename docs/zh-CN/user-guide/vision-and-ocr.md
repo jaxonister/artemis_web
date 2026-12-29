@@ -53,6 +53,12 @@ ARTEMIS_WEB_VISION_MODE=off
 配置了 `OCR_MODEL`、`OCR_BASE_URL` 或 `OCR_API_KEY` 时使用独立 OCR 模型；
 否则复用主任务模型（要求支持图片输入）。
 
+使用 `LLM_CHANNEL=opencode_go` 时，走共用 `OPENAI_*` 网关的 OCR（复用任务
+模型，或显式 `OCR_*` 且 `OCR_BASE_URL` 留空/指向 `OPENAI_BASE_URL`）会共享
+任务的 `x-opencode-session` 会话标头；若 `OCR_BASE_URL` 指向其它独立供应商，
+则按独立 OCR 配置处理，不附加 OpenCode Go 会话标头。`LLM_CHANNEL` 只控制该
+渠道行为，两个渠道共用同一套 `OPENAI_*` 配置。
+
 ```dotenv
 OCR_MODEL=your-vision-model
 OCR_BASE_URL=https://your-openai-compatible-endpoint/v1

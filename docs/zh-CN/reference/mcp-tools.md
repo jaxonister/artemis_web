@@ -18,6 +18,8 @@
 | `headless` | bool \| None | 覆盖无头配置 |
 | `max_steps` | int \| None | 最大步数；`0` 或省略不限制 |
 | `human_takeover` | bool | 允许人工接管，强制有头浏览器 |
+| `storage_state` | str \| None | 可选，启动时加载登录态 `storage_state` JSON 文件路径 |
+| `save_storage_state` | str \| None | 可选，关闭时保存登录态 JSON 文件路径 |
 
 返回 `{"task_id": "...", "status": "pending"}`。
 
