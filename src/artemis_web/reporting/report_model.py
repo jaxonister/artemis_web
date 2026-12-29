@@ -27,8 +27,10 @@ class StepViewModel(BaseModel):
     check_reason: str = ""
     check_missing: list[str] = Field(default_factory=list)
     message: str = ""
+    display_message: str = ""
     message_preview: str = ""
     message_is_long: bool = False
+    search_text: str = ""
     before_url: str = ""
     after_url: str = ""
     duration_ms: int = 0
@@ -113,4 +115,5 @@ class ReportModel(BaseModel):
     )
     environment: dict = Field(default_factory=dict)
     artifacts: dict = Field(default_factory=dict)
+    failure_scene: dict = Field(default_factory=dict)
     generated_at: str = ""

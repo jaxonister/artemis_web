@@ -3,7 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader
 
 from artemis_web.reporting.builder import build_report_model_from_data
 from artemis_web.reporting.labels import (
@@ -34,7 +34,8 @@ def render_html_report(*, report: ReportModel) -> str:
     """用报告模型渲染 HTML。"""
     environment = Environment(
         loader=FileSystemLoader(str(_TEMPLATE_DIR)),
-        autoescape=select_autoescape(["html"]),
+        # 模板全部为 HTML，统一开启自动转义，避免消息内容注入标签或属性。
+        autoescape=True,
     )
     environment.filters["duration"] = _format_duration
     environment.filters["datetime"] = _format_time

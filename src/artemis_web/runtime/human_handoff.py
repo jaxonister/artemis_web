@@ -45,12 +45,8 @@ class HumanHandoff:
                     break
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    self._store.write_status(
-                        task_id=task_id,
-                        status=TaskStatus.FAILED,
-                        summary="人工接管超时",
-                        error="human_handoff_timeout",
-                    )
+                    # 超时终态由 TaskRegistry 在驱动关闭后统一写入，
+                    # 这里不能提前暴露 failed 终态。
                     raise TimeoutError("人工接管超时")
                 try:
                     await asyncio.wait_for(

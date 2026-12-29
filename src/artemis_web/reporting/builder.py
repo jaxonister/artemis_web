@@ -5,6 +5,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from artemis_web.reporting.labels import action_label
 from artemis_web.reporting.report_model import (
     AssertionItem,
     PerformanceSummary,
@@ -51,6 +52,9 @@ def _normalize_timings(timings: dict) -> dict:
 _MESSAGE_PREVIEW_CHARS = 300
 _MESSAGE_PREVIEW_LINES = 3
 _MESSAGE_LONG_LINES = 6
+_FRAME_SRCDOC_PREVIEW_CHARS = 80
+_SEARCH_TEXT_CHARS = 500
+_HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
 
 
 def _message_is_long(message: str) -> bool:
@@ -70,6 +74,73 @@ def _message_preview(message: str) -> str:
     if len(lines) > _MESSAGE_PREVIEW_LINES:
         return preview + "\n…"
     return preview
+
+
+def _summarize_frame_message(message: str) -> str:
+    """对 frame 读取结果中的 srcdoc 做摘要，保留其余元数据。
+
+    仅处理 ``读取结果：`` 前缀且内容为 frame 元数据列表的消息；完整内容仍保留在
+    原始 trace 与 report.json 中。
+    """
+    prefix = "读取结果："
+    if not message.startswith(prefix):
+        return message
+    try:
+        frames = json.loads(message[len(prefix):])
+    except (TypeError, ValueError):
+        return message
+    if not isinstance(frames, list) or not frames:
+        return message
+    summarized: list[dict] = []
+    is_changed = False
+    for frame in frames:
+        if (
+            not isinstance(frame, dict)
+            or "frame_index" not in frame
+            or "depth" not in frame
+        ):
+            return message
+        copied = dict(frame)
+        srcdoc = copied.get("srcdoc")
+        if (
+            isinstance(srcdoc, str)
+            and len(srcdoc) > _FRAME_SRCDOC_PREVIEW_CHARS
+        ):
+            copied["srcdoc"] = (
+                f"{srcdoc[:_FRAME_SRCDOC_PREVIEW_CHARS]}…"
+                f"（srcdoc 共 {len(srcdoc)} 字符，"
+                "完整内容见 report.json / trace.json）"
+            )
+            is_changed = True
+        summarized.append(copied)
+    if not is_changed:
+        return message
+    return prefix + json.dumps(summarized, ensure_ascii=False)
+
+
+def _search_text(
+    *,
+    index: int,
+    action_name: str,
+    target_summary: str,
+    reason: str,
+    message: str,
+) -> str:
+    """生成步骤搜索文本：去除 HTML 标签、压缩空白并限制长度。"""
+    parts = (
+        str(index),
+        action_name,
+        action_label(action_name),
+        target_summary,
+        reason,
+        message,
+    )
+    text = " ".join(part for part in parts if part)
+    text = _HTML_TAG_PATTERN.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip().lower()
+    if len(text) > _SEARCH_TEXT_CHARS:
+        return text[:_SEARCH_TEXT_CHARS] + "…"
+    return text
 
 
 def _derive_report_title(*, goal: str, task_id: str) -> str:
@@ -258,6 +329,17 @@ def build_report_model_from_data(
                 )
         message = str(result.get("message") or "")
         action_name = str(action.get("action") or "")
+        reason = str(action.get("reason") or "")
+        target_summary = _target_summary(step.get("target"))
+        is_frame_read = (
+            action_name == "read"
+            and str(action.get("kind") or "") == "frame"
+        )
+        display_message = (
+            _summarize_frame_message(message)
+            if is_frame_read
+            else message
+        )
         is_finish_check = action_name == "finish_check"
         result_status = str(result.get("status") or "")
         check_missing = action.get("missing") or []
@@ -267,21 +349,29 @@ def build_report_model_from_data(
             StepViewModel(
                 index=index,
                 action_name=action_name,
-                reason=str(action.get("reason") or ""),
-                target_summary=_target_summary(step.get("target")),
+                reason=reason,
+                target_summary=target_summary,
                 strategy=str(step.get("strategy") or ""),
                 status=result_status,
                 display_status=(
                     "intercepted" if is_finish_check else result_status
                 ),
                 is_finish_check=is_finish_check,
-                check_reason=str(action.get("reason") or ""),
+                check_reason=reason,
                 check_missing=[
                     str(item) for item in check_missing if item
                 ],
                 message=message,
-                message_preview=_message_preview(message),
-                message_is_long=_message_is_long(message),
+                display_message=display_message,
+                message_preview=_message_preview(display_message),
+                message_is_long=_message_is_long(display_message),
+                search_text=_search_text(
+                    index=index,
+                    action_name=action_name,
+                    target_summary=target_summary,
+                    reason=reason,
+                    message=display_message,
+                ),
                 before_url=str(step.get("before_url") or ""),
                 after_url=str(step.get("after_url") or ""),
                 duration_ms=duration_ms,
@@ -348,6 +438,10 @@ def build_report_model_from_data(
             "custom_js_sha256",
             "",
         ),
+        "extraction_warning": last_perception.get(
+            "extraction_warning",
+            "",
+        ),
         "extracted_count": last_perception.get("extracted_count", 0),
         "dropped_count": last_perception.get("dropped_count", 0),
         "settle_timeout": last_perception.get("settle_timeout", False),
@@ -360,9 +454,16 @@ def build_report_model_from_data(
         "cap_interactive": last_perception.get("cap_interactive", 0),
         "cap_text": last_perception.get("cap_text", 0),
         "vision_used": last_perception.get("vision_used", False),
+        "viewport": last_perception.get("viewport", {}),
     }
 
     artifacts = build_artifacts(task_dir) if task_dir is not None else {}
+    raw_failure_scene = status.get("failure_scene")
+    failure_scene = (
+        dict(raw_failure_scene)
+        if isinstance(raw_failure_scene, dict)
+        else {}
+    )
 
     return ReportModel(
         task_id=str(status.get("task_id") or ""),
@@ -402,6 +503,7 @@ def build_report_model_from_data(
         performance=_build_performance(step_views),
         environment=environment,
         artifacts=artifacts,
+        failure_scene=failure_scene,
         generated_at=datetime.now().isoformat(timespec="seconds"),
     )
 
@@ -411,6 +513,7 @@ def _video_artifacts(*, task_dir: Path) -> dict[str, str]:
 
     Playwright 为每个标签页单独录制视频。旧实现按文件名排序取第一个，
     多标签页任务会展示最早（通常是旧页面）的录屏。
+    缺失或大小为 0 的录屏文件不会进入产物列表。
     """
     video_dir = task_dir / "playwright" / "video"
     manifest = task_dir / "playwright" / "videos.json"
@@ -426,10 +529,19 @@ def _video_artifacts(*, task_dir: Path) -> dict[str, str]:
         except Exception:  # noqa: BLE001
             entries = []
 
+    def is_playable(path: Path) -> bool:
+        try:
+            return path.is_file() and path.stat().st_size > 0
+        except OSError:
+            return False
+
     def resolve(entry: dict) -> Path | None:
-        raw = Path(str(entry.get("file", "")))
+        raw_file = entry.get("file")
+        if not isinstance(raw_file, str) or not raw_file.strip():
+            return None
+        raw = Path(raw_file)
         path = raw if raw.is_absolute() else task_dir / "playwright" / raw
-        return path if path.is_file() else None
+        return path if is_playable(path) else None
 
     def display_path(path: Path) -> str:
         try:
@@ -457,7 +569,11 @@ def _video_artifacts(*, task_dir: Path) -> dict[str, str]:
         return artifacts
 
     videos = sorted(
-        (path for path in video_dir.glob("*") if path.is_file()),
+        (
+            path
+            for path in video_dir.glob("*")
+            if is_playable(path)
+        ),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )

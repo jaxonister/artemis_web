@@ -355,6 +355,27 @@
     <h2>结论</h2>
     <p>{{ report.summary or '（无结论摘要）' }}</p>
     {% if report.error %}<p class="status-failed"><b>失败原因：</b>{{ report.error }}</p>{% endif %}
+    {% if report.failure_scene %}
+    <div id="failure-scene" class="failure-scene">
+      <h3>失败现场</h3>
+      <div class="grid">
+        <div>当前 URL<b>{{ report.failure_scene.get('url') or '—' }}</b></div>
+        <div>页面标题<b>{{ report.failure_scene.get('title') or '—' }}</b></div>
+      </div>
+      {% if report.failure_scene.get('screenshot') %}
+      <a class="shot-link" href="{{ report.failure_scene.get('screenshot') }}" data-lightbox="{{ report.failure_scene.get('screenshot') }}" data-title="失败现场截图"><img src="{{ report.failure_scene.get('screenshot') }}" alt="失败现场截图" loading="lazy"></a>
+      {% endif %}
+      <ul class="artifact-list">
+        {% if report.failure_scene.get('screenshot') %}<li>失败截图：<a href="{{ report.failure_scene.get('screenshot') }}">{{ report.failure_scene.get('screenshot') }}</a></li>{% endif %}
+        {% if report.failure_scene.get('dom_html') %}<li>失败 DOM：<a href="{{ report.failure_scene.get('dom_html') }}">{{ report.failure_scene.get('dom_html') }}</a></li>{% endif %}
+        {% if report.failure_scene.get('metadata') %}<li>失败现场元数据：<a href="{{ report.failure_scene.get('metadata') }}">{{ report.failure_scene.get('metadata') }}</a></li>{% endif %}
+        {% if report.failure_scene.get('html_truncated') %}<li>DOM 已按大小限制截断</li>{% endif %}
+      </ul>
+      {% if report.failure_scene.get('errors') %}
+      <p class="step-meta">采集提示：{{ report.failure_scene.get('errors')|join('；') }}</p>
+      {% endif %}
+    </div>
+    {% endif %}
   </section>
 
   {% if report.performance.has_timings %}
@@ -431,7 +452,7 @@
                id="step-{{ step.index }}"
                data-status="{{ step.display_status or step.status }}"
                data-assertion-failed="{{ 'true' if step.assertion_failed else 'false' }}"
-               data-search="{{ (step.index ~ ' ' ~ step.action_name ~ ' ' ~ (step.action_name|action_label) ~ ' ' ~ step.target_summary ~ ' ' ~ step.reason ~ ' ' ~ step.message)|lower }}">
+               data-search="{{ step.search_text }}">
         <details open>
           <summary>
             <div class="step-head">
@@ -472,18 +493,18 @@
                   {% endif %}
                   <details class="raw">
                     <summary>完整校验结果</summary>
-                    <pre>{{ step.message }}</pre>
+                    <pre>{{ step.display_message or step.message }}</pre>
                   </details>
                 </div>
               {% elif step.message %}
                 {% if step.message_is_long %}
                   <div class="step-message preview {{ 'is-error' if step.status == 'error' else '' }}">{{ step.message_preview }}</div>
                   <details class="long-text" {% if step.status == 'error' %}open{% endif %}>
-                    <summary>展开完整内容（{{ step.message|length }} 字）</summary>
-                    <div class="step-message {{ 'is-error' if step.status == 'error' else '' }}">{{ step.message }}</div>
+                    <summary>展开完整内容（{{ (step.display_message or step.message)|length }} 字）</summary>
+                    <div class="step-message {{ 'is-error' if step.status == 'error' else '' }}">{{ step.display_message or step.message }}</div>
                   </details>
                 {% else %}
-                  <div class="step-message {{ 'is-error' if step.status == 'error' else '' }}">{{ step.message }}</div>
+                  <div class="step-message {{ 'is-error' if step.status == 'error' else '' }}">{{ step.display_message or step.message }}</div>
                 {% endif %}
               {% endif %}
               {% if step.sub_actions %}

@@ -4,6 +4,7 @@ import json
 
 from artemis_web.config.settings import settings
 from artemis_web.constants import TaskStatus
+from artemis_web.llm.channels import create_llm_client
 from artemis_web.llm.client import LLMClient
 from artemis_web.mcp.instance import mcp
 from artemis_web.runtime.task_registry import TaskRegistry
@@ -34,12 +35,8 @@ def error_json(code: str, message: str) -> str:
 
 
 def _create_llm() -> LLMClient:
-    return LLMClient(
-        api_key=settings.OPENAI_API_KEY,
-        base_url=settings.OPENAI_BASE_URL,
-        model=settings.OPENAI_MODEL,
-        temperature=settings.OPENAI_TEMPERATURE,
-    )
+    """按当前 LLM 渠道为本次 ``web_run_task`` 调用创建客户端。"""
+    return create_llm_client()
 
 
 @mcp.tool()
@@ -48,6 +45,8 @@ async def web_run_task(
     headless: bool | None = None,
     max_steps: int | None = None,
     human_takeover: bool = False,
+    storage_state: str | None = None,
+    save_storage_state: str | None = None,
 ) -> str:
     """启动一个 Web 自动化任务。
 
@@ -56,6 +55,8 @@ async def web_run_task(
         headless: 是否无头；省略则使用配置默认值。
         max_steps: 最大步数；0 或省略表示不限制，执行到任务完成或触发保护。
         human_takeover: 是否允许人工接管（会强制有头浏览器）。
+        storage_state: 可选，启动时加载登录态 storage_state JSON 文件路径。
+        save_storage_state: 可选，任务结束后保存登录态 JSON 文件路径。
     """
     try:
         task_id = await get_registry().start(
@@ -64,6 +65,8 @@ async def web_run_task(
             llm=_create_llm(),
             headless=headless,
             max_steps=max_steps,
+            storage_state=storage_state,
+            save_storage_state=save_storage_state,
         )
         return json.dumps(
             {"task_id": task_id, "status": TaskStatus.PENDING.value},

@@ -42,6 +42,34 @@ def _artifact_lines(report: ReportModel) -> list[str]:
     ]
 
 
+def _failure_scene_lines(report: ReportModel) -> list[str]:
+    """生成失败现场区块，便于在报告中直接查看现场证据。"""
+    scene = report.failure_scene
+    if not scene:
+        return []
+    lines = ["", "## 失败现场", ""]
+    url = str(scene.get("url") or "")
+    title = str(scene.get("title") or "")
+    lines.append(f"- 当前 URL：{url or '—'}")
+    if title:
+        lines.append(f"- 页面标题：{title}")
+    screenshot = str(scene.get("screenshot") or "")
+    if screenshot:
+        lines.append(f"- 失败截图：[{screenshot}]({screenshot})")
+    dom_html = str(scene.get("dom_html") or "")
+    if dom_html:
+        lines.append(f"- 失败 DOM：[{dom_html}]({dom_html})")
+    metadata = str(scene.get("metadata") or "")
+    if metadata:
+        lines.append(f"- 元数据：`{metadata}`")
+    errors = scene.get("errors") or []
+    if isinstance(errors, list) and errors:
+        lines.append(
+            "- 采集提示：" + "；".join(str(item) for item in errors)
+        )
+    return lines
+
+
 def render_output_markdown(*, report: ReportModel) -> str:
     """生成与 ARTEMIS Outputter 对齐的 Markdown 报告。"""
     lines: list[str] = [
@@ -95,6 +123,7 @@ def render_output_markdown(*, report: ReportModel) -> str:
     )
     if report.error:
         lines.append(f"\n失败原因：{report.error}")
+    lines.extend(_failure_scene_lines(report))
 
     lines.extend(
         [
@@ -167,6 +196,7 @@ def render_report_markdown(*, report: ReportModel) -> str:
     ]
     if report.error:
         lines.append(f"\n失败原因：{report.error}")
+    lines.extend(_failure_scene_lines(report))
 
     lines.extend(
         [
