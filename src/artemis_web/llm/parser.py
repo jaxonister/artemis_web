@@ -10,7 +10,14 @@ _JSON_FENCE_PATTERN = re.compile(
 
 
 class ActionParseError(Exception):
-    """LLM 输出无法解析为动作时抛出。"""
+    """LLM 输出无法解析为动作时抛出。
+
+    ``category`` 用于解析熔断统计（例如 ``click:ref:missing``）。
+    """
+
+    def __init__(self, message: str, *, category: str = "") -> None:
+        super().__init__(message)
+        self.category = category or message[:80]
 
 
 def extract_json(text: str) -> dict:

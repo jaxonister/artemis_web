@@ -22,7 +22,7 @@
   ].join(",");
 
   // 很多站点的页脚/导航是普通 div，只能靠类名或 id 词元识别，
-  // 例如 yl-footer-wrapper、site-header、left-menu。
+  // 例如 site-footer-wrapper、site-header、left-menu。
   const NOISE_TOKEN_PATTERN =
     /(^|[-_])(footer|header|nav|navbar|breadcrumb|sidebar|menu|topbar|toolbar)([-_]|$)/i;
 

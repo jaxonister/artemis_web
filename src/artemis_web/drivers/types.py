@@ -13,7 +13,9 @@ __all__ = [
     "BBox",
     "ElementDescriptor",
     "ErrorType",
+    "FrameDescriptor",
     "PageSnapshot",
+    "ScrollResult",
 ]
 
 
@@ -57,6 +59,8 @@ class ElementDescriptor(BaseModel):
     is_enabled: bool = True
     is_visible: bool = True
     is_draggable: bool = False
+    is_scrollable: bool = False
+    scroll_info: str = ""
     frame_index: int = 0
     css_path: str = ""
     xpath: str = ""
@@ -66,12 +70,34 @@ class ElementDescriptor(BaseModel):
     class_name: str = ""
 
 
+class FrameDescriptor(BaseModel):
+    """页面 frame（含 iframe）元数据。
+
+    ``frame_index`` 与 Playwright ``page.frames`` 下标语义一致；
+    主页面为 0，``parent_frame_index`` 为 ``None``。
+    """
+
+    frame_index: int
+    parent_frame_index: int | None = None
+    depth: int = 0
+    name: str = ""
+    id: str = ""
+    src: str = ""
+    srcdoc: str = ""
+    url: str = ""
+    bbox: BBox | None = None
+
+
 class PageSnapshot(BaseModel):
     """页面快照，包含元素列表与可选的截图信息。"""
 
     url: str
     title: str
     elements: list[ElementDescriptor] = Field(default_factory=list)
+    frames: list[FrameDescriptor] = Field(default_factory=list)
+    # 同一页面中先前快照可见、当前已隐藏但仍存在于 DOM 的元素，
+    # 供 hidden 断言按稳定 ref 解析；不会进入提示词元素列表。
+    hidden_elements: list[ElementDescriptor] = Field(default_factory=list)
     alerts: list[AlertDescriptor] = Field(default_factory=list)
     scroll_signature: str = ""
     screenshot_base64: str = ""
@@ -84,6 +110,7 @@ class PageSnapshot(BaseModel):
     dropped_count: int = 0
     extraction_mode: str = "builtin"
     custom_js_sha256: str = ""
+    extraction_warning: str = ""
     dropped_refs: list[str] = Field(default_factory=list)
     settle_timeout: bool = False
     interactive_count: int = 0
@@ -92,6 +119,19 @@ class PageSnapshot(BaseModel):
     cap_interactive: int = 0
     cap_text: int = 0
     vision_used: bool = False
+
+
+class ScrollResult(BaseModel):
+    """单次滚动动作的执行结果与效果校验信息。"""
+
+    is_applied: bool = False
+    message: str = ""
+    container: str = ""
+    frame_index: int = 0
+    scroll_top: int = 0
+    scroll_left: int = 0
+    max_scroll_top: int = 0
+    max_scroll_left: int = 0
 
 
 class ActionError(Exception):

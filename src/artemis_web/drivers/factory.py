@@ -14,4 +14,9 @@ def create_driver(*, settings: Settings) -> PlaywrightDriver:
         engine=settings.BROWSER_ENGINE,
         headless=settings.BROWSER_HEADLESS,
         timeout_ms=settings.BROWSER_TIMEOUT_MS,
+        action_timeout_ms=settings.ARTEMIS_WEB_ACTION_TIMEOUT_MS,
+        viewport_width=settings.BROWSER_VIEWPORT_WIDTH,
+        viewport_height=settings.BROWSER_VIEWPORT_HEIGHT,
+        storage_state=settings.ARTEMIS_WEB_STORAGE_STATE,
+        save_storage_state=settings.ARTEMIS_WEB_SAVE_STORAGE_STATE,
     )

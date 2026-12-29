@@ -41,8 +41,13 @@ class BaseWebDriver(ABC):
         """采集当前页面快照。"""
 
     @abstractmethod
-    async def click(self, element: ElementDescriptor, *, force: bool = False) -> None:
-        """点击元素。"""
+    async def click(
+        self,
+        element: ElementDescriptor,
+        *,
+        force: bool = False,
+    ) -> str | None:
+        """点击元素；可返回附加说明。"""
 
     @abstractmethod
     async def fill(
