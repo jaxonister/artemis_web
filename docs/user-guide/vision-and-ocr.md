@@ -57,6 +57,14 @@ the engine searches near `input_ref`.
 If `OCR_MODEL`, `OCR_BASE_URL`, or `OCR_API_KEY` is set, OCR uses that dedicated
 model. Otherwise it reuses the main task model, which must support image input.
 
+With `LLM_CHANNEL=opencode_go`, OCR that uses the shared `OPENAI_*` gateway
+(either the task model or explicit `OCR_*` values whose `OCR_BASE_URL` is
+empty or points to `OPENAI_BASE_URL`) shares the task's `x-opencode-session`
+header. An explicit `OCR_BASE_URL` pointing to another provider is treated as
+an independent OCR provider without an OpenCode Go session header. Note that
+`LLM_CHANNEL` only controls this channel behavior; both channels share the
+same `OPENAI_*` settings.
+
 ```dotenv
 OCR_MODEL=your-vision-model
 OCR_BASE_URL=https://your-openai-compatible-endpoint/v1

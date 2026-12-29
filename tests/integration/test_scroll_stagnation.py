@@ -107,15 +107,21 @@ async def test_scroll_to_top_sequence_does_not_trigger_no_progress(
 
 @pytest.mark.asyncio
 async def test_noop_scroll_still_triggers_no_progress(driver) -> None:
-    """滚动位置始终不变时，连续同类滚动仍应触发无进展保护。"""
+    """滚动位置始终不变时，交替方向仍应在 8 步后触发无进展保护。"""
     await driver.page.set_content("<p>短页面</p>")
     llm = _ScriptedLLM(
-        [{"action": "scroll", "to": "bottom"}] * 5
+        [
+            {"action": "scroll", "to": "bottom"}
+            if index % 2 == 0
+            else {"action": "scroll", "to": "top"}
+            for index in range(9)
+        ]
     )
     runner = FlashRunner(driver=driver, llm=llm, max_steps=10)
     result = await runner.run(goal="滚动短页面")
     assert result.status == TaskStatus.FAILED
     assert result.error == "no_progress"
+    assert result.steps == 8
 
 
 class _ScriptedLLM:

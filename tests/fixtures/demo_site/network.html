@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>网络响应测试</title></head>
+<body>
+  <button id="ok" type="button" onclick="
+    fetch('/api/orders').then(r => r.text()).then(t => {
+      document.getElementById('result').textContent = t;
+    });
+  ">查询订单</button>
+  <button id="error" type="button" onclick="
+    fetch('/api/error').then(r => r.text()).then(t => {
+      document.getElementById('result').textContent = t;
+    });
+  ">错误请求</button>
+  <button id="slow" type="button" onclick="
+    fetch('/api/slow').then(r => r.text()).then(t => {
+      document.getElementById('result').textContent = t;
+    });
+  ">慢请求</button>
+  <div id="result"></div>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>表单校验</title>
+</head>
+<body>
+  <h1>联系人表单</h1>
+  <form id="contact-form"
+        onsubmit="event.preventDefault();
+                  window.__submitted = (window.__submitted || 0) + 1;
+                  document.getElementById('result').textContent = '已提交';">
+    <label for="phone_pro_input">Phone</label>
+    <input id="phone_pro_input" name="phone_pro_input" type="tel"
+           required pattern="[0-9]{10}" aria-label="Phone">
+    <button id="save-btn" type="submit">Add</button>
+  </form>
+  <p id="result"></p>
+</body>
+</html>

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>下载测试</title></head>
+<body>
+  <a id="declared" href="data:text/plain;charset=utf-8,hello-download"
+     download="declared.txt">下载文本</a>
+  <a id="blob" download="blob-report.txt" href="#">下载 Blob</a>
+  <button id="noop" type="button">无下载</button>
+  <script>
+    const blob = new Blob(['blob-content-中文'], {type: 'text/plain'});
+    document.getElementById('blob').href = URL.createObjectURL(blob);
+  </script>
+</body>
+</html>

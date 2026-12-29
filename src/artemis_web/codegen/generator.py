@@ -97,7 +97,26 @@ class TestCodeGenerator:
             return [f"page.goto({action.get('url', '')!r})"]
 
         if action_name == "click":
-            return [f"{code(target)}.click()"]
+            return self._click_lines(code(target), action)
+
+        if action_name == "download":
+            timeout_ms = int(action.get("timeout_ms", 30000))
+            filename = action.get("filename")
+            try:
+                click_code = f"{code(target)}.click()"
+            except ValueError:
+                click_code = "# 下载目标缺少可用定位，需人工补充点击代码"
+            save_code = (
+                f"download.save_as({filename!r})"
+                if filename
+                else "download.save_as(download.suggested_filename)"
+            )
+            return [
+                f"with page.expect_download(timeout={timeout_ms}) as download_info:",
+                f"    {click_code}",
+                "download = download_info.value",
+                f"{save_code}  # 按需调整保存目录",
+            ]
 
         if action_name == "fill":
             lines = [
@@ -151,6 +170,99 @@ class TestCodeGenerator:
             else:
                 option = f"value={action.get('value', '')!r}"
             return [f"{code(target)}.select_option({option})"]
+
+        if action_name == "choose":
+            lines: list[str] = []
+            try:
+                trigger_locator = code(target)
+            except ValueError:
+                trigger_locator = ""
+            if trigger_locator:
+                lines.append(f"{trigger_locator}.click()")
+            else:
+                lines.append(
+                    "# choose 触发元素缺少可用定位，需人工补充点击代码"
+                )
+            option = action.get("option")
+            option_ref = action.get("option_ref")
+            index = action.get("index")
+            exact = bool(action.get("exact"))
+            if option is not None:
+                lines.append(
+                    f"page.get_by_role('option', name={option!r}, "
+                    f"exact={exact}).first.click()"
+                )
+            elif index is not None:
+                lines.append(
+                    f"page.get_by_role('option').nth({int(index)}).click()"
+                )
+            else:
+                option_target = targets[0] if targets else {}
+                try:
+                    option_locator = code(option_target)
+                except ValueError:
+                    option_locator = ""
+                if option_locator:
+                    lines.append(f"{option_locator}.click()")
+                else:
+                    lines.append(
+                        f"# 选项 {option_ref!r} 缺少可用定位，"
+                        "需人工补充选择代码"
+                    )
+            return lines
+
+        if action_name == "date":
+            value = str(action.get("value", ""))
+            tag = str(target.get("tag") or "").lower()
+            type_value = str(target.get("type") or "").lower()
+            if tag == "input" and type_value in {
+                "date",
+                "datetime-local",
+                "text",
+                "",
+            }:
+                try:
+                    return [f"{code(target)}.fill({value!r})"]
+                except ValueError:
+                    pass
+            lines = []
+            try:
+                trigger_locator = code(target)
+                lines.append(f"{trigger_locator}.click()")
+            except ValueError:
+                lines.append(
+                    "# date 触发元素缺少可用定位，需人工补充点击代码"
+                )
+            selector = f'[data-date="{value}"]'
+            lines.append(f"page.locator({selector!r}).first.click()")
+            return lines
+
+        if action_name == "clipboard":
+            operation = action.get("operation", "read")
+            lines = [
+                "clipboard_origin = '/'.join(page.url.split('/')[:3])"
+            ]
+            if operation == "write":
+                text_value = action.get("text", "")
+                lines.extend(
+                    [
+                        "context.grant_permissions(['clipboard-write'], "
+                        "origin=clipboard_origin)",
+                        "page.evaluate("
+                        '"(text) => navigator.clipboard.writeText(text)", '
+                        f"{text_value!r})",
+                    ]
+                )
+                return lines
+            lines.extend(
+                [
+                    "context.grant_permissions(['clipboard-read'], "
+                    "origin=clipboard_origin)",
+                    "clipboard_text = page.evaluate("
+                    '"() => navigator.clipboard.readText()")',
+                ]
+            )
+            return lines
 
         if action_name == "check":
             checked = bool(action.get("checked"))
@@ -260,7 +372,11 @@ class TestCodeGenerator:
                         )
                         continue
                 if sub_name == "click":
-                    lines.append(f"{sub_locator}.click()")
+                    for click_line in TestCodeGenerator._click_lines(
+                        sub_locator,
+                        sub_step,
+                    ):
+                        lines.append(click_line)
                 elif sub_name == "fill":
                     lines.append(
                         f"{sub_locator}.fill("
@@ -276,6 +392,121 @@ class TestCodeGenerator:
                         f"page.keyboard.press({sub_step.get('key', '')!r})"
                     )
             return lines or ["# click_sequence：无子步骤"]
+
+        if action_name == "viewport":
+            width = int(action.get("width", 1280))
+            height = int(action.get("height", 800))
+            return [
+                "page.set_viewport_size("
+                f"{{'width': {width}, 'height': {height}}})"
+            ]
+
+        if action_name == "storage":
+            scope = action.get("scope", "local")
+            storage_object = (
+                "localStorage"
+                if scope == "local"
+                else "sessionStorage"
+            )
+            operation = action.get("operation", "get")
+            key = action.get("key")
+            value = action.get("value")
+            if operation == "get":
+                return [
+                    f"stored = page.evaluate("
+                    f"\"(k) => {storage_object}.getItem(k)\", {key!r})"
+                ]
+            if operation == "set":
+                return [
+                    f"page.evaluate("
+                    f"\"([k, v]) => {storage_object}.setItem(k, v)\", "
+                    f"[{key!r}, {value!r}])"
+                ]
+            if operation == "remove":
+                return [
+                    f"page.evaluate("
+                    f"\"(k) => {storage_object}.removeItem(k)\", {key!r})"
+                ]
+            return [
+                f"page.evaluate(\"() => {storage_object}.clear()\")"
+            ]
+
+        if action_name == "cookie":
+            operation = action.get("operation", "list")
+            if operation == "list":
+                if action.get("url"):
+                    return [
+                        f"cookies = context.cookies(urls=[{action['url']!r}])"
+                    ]
+                return ["cookies = context.cookies()"]
+            if operation == "set":
+                parts = [
+                    f"'name': {action.get('name', '')!r}",
+                    f"'value': {action.get('value', '')!r}",
+                ]
+                if action.get("url"):
+                    parts.append(f"'url': {action['url']!r}")
+                elif action.get("domain"):
+                    parts.append(f"'domain': {action['domain']!r}")
+                    parts.append(
+                        f"'path': {action.get('path') or '/'!r}"
+                    )
+                else:
+                    parts.append("'url': page.url")
+                return [f"context.add_cookies([{{{', '.join(parts)}}}])"]
+            if operation == "delete":
+                name = action.get("name", "")
+                if action.get("url"):
+                    lines = [
+                        f"for cookie in context.cookies("
+                        f"urls=[{action['url']!r}]):",
+                        f"    if cookie['name'] == {name!r}:",
+                    ]
+                    if action.get("domain"):
+                        lines.append(
+                            f"        if cookie['domain'] == "
+                            f"{action['domain']!r}:"
+                        )
+                        indent = "            "
+                    else:
+                        indent = "        "
+                    lines.append(
+                        f"{indent}context.clear_cookies("
+                        f"name={name!r}, domain=cookie['domain'], "
+                        "path=cookie['path'])"
+                    )
+                    return lines
+                path_part = (
+                    f", path={action['path']!r}"
+                    if action.get("path")
+                    else ""
+                )
+                return [
+                    f"context.clear_cookies(name={name!r}, "
+                    f"domain={action.get('domain', '')!r}{path_part})"
+                ]
+            return ["context.clear_cookies()"]
+
+        if action_name == "drag_xy":
+            from_x = float(action.get("from_x", 0))
+            from_y = float(action.get("from_y", 0))
+            to_x = float(action.get("to_x", 0))
+            to_y = float(action.get("to_y", 0))
+            steps = int(action.get("steps", 10))
+            duration_ms = int(action.get("duration_ms", 500))
+            return [
+                f"page.mouse.move({from_x:g}, {from_y:g})",
+                "page.mouse.down()",
+                f"page.mouse.move({to_x:g}, {to_y:g}, steps={steps})",
+                "page.mouse.up()  # "
+                f"原动作 duration_ms={duration_ms}",
+            ]
+
+        if action_name == "key_down":
+            return [f"page.keyboard.down({action.get('key', '')!r})"]
+
+        if action_name == "key_up":
+            return [f"page.keyboard.up({action.get('key', '')!r})"]
 
         if action_name == "press_key":
             key = action.get("key", "")
@@ -344,6 +575,24 @@ class TestCodeGenerator:
             return [f"# 需要人工接管：{message}"]
 
         return [f"# 未识别的动作：{action_name}"]
+
+    @staticmethod
+    def _click_lines(locator: str, action: dict) -> list[str]:
+        """生成点击代码；带对话框参数时先注册一次性 dialog 处理。"""
+        dialog_action = action.get("dialog_action", "accept")
+        dialog_text = action.get("dialog_text")
+        if dialog_action == "dismiss":
+            return [
+                "page.once('dialog', lambda dialog: dialog.dismiss())",
+                f"{locator}.click()",
+            ]
+        if dialog_text is not None:
+            return [
+                f"page.once('dialog', lambda dialog: "
+                f"dialog.accept({dialog_text!r}))",
+                f"{locator}.click()",
+            ]
+        return [f"{locator}.click()"]
 
     @staticmethod
     def _swipe_lines(*, action: dict, target: dict) -> list[str]:
@@ -471,6 +720,17 @@ class TestCodeGenerator:
             ]
         if kind == "network_idle":
             return ["page.wait_for_load_state('networkidle')"]
+        if kind == "response":
+            conditions = [f"url 匹配 {action.get('value', '')!r}"]
+            if action.get("status") is not None:
+                conditions.append(f"status={action.get('status')}")
+            if action.get("method"):
+                conditions.append(f"method={action.get('method')}")
+            joined = "、".join(conditions)
+            return [
+                f"# wait(kind='response')：等待 {joined} 的响应；"
+                "可在触发动作外层使用 page.expect_response 断言"
+            ]
         if kind == "text":
             return [
                 f"expect(page.get_by_text("
@@ -504,6 +764,21 @@ class TestCodeGenerator:
             return ["url = page.url"]
         if kind == "alerts":
             return ["alerts = _alerts(page)"]
+        if kind == "downloads":
+            return [
+                "# read(kind='downloads')：下载记录需在触发动作时用 "
+                "page.expect_download 收集"
+            ]
+        if kind == "native_dialogs":
+            return [
+                "# read(kind='native_dialogs')：原生对话框记录需用 "
+                "page.on('dialog', ...) 收集"
+            ]
+        if kind == "responses":
+            return [
+                "# read(kind='responses')：网络响应记录需用 "
+                "page.on('response', ...) 收集"
+            ]
         if kind == "table":
             return [
                 f"table_text = {frame_expr}.locator("
@@ -585,6 +860,31 @@ class TestCodeGenerator:
             if not locator:
                 return ["# 断言 hidden 缺少可用定位，需人工补充"]
             return [f"expect({locator}).to_be_hidden()"]
+        if kind == "url_not_contains":
+            return [f"assert {value!r} not in page.url"]
+        if kind == "title_equals":
+            return [f"assert page.title() == {value!r}"]
+        if kind == "value_contains":
+            if not locator:
+                return [
+                    "# 断言 value_contains 缺少可用定位，需人工补充"
+                ]
+            return [f"assert {value!r} in {locator}.input_value()"]
+        if kind == "attribute_contains":
+            if not locator:
+                return [
+                    "# 断言 attribute_contains 缺少可用定位，需人工补充"
+                ]
+            return [
+                f"assert {value!r} in ({locator}.get_attribute("
+                f"{action.get('attribute', '')!r}) or '')"
+            ]
+        if kind == "text_not_contains":
+            if locator:
+                return [f"assert {value!r} not in {locator}.inner_text()"]
+            return [
+                f"assert {value!r} not in page.locator('body').inner_text()"
+            ]
         if kind == "attribute_equals":
             if not locator:
                 return [
@@ -593,6 +893,21 @@ class TestCodeGenerator:
             return [
                 f"expect({locator}).to_have_attribute("
                 f"{action.get('attribute', '')!r}, {value!r})"
+            ]
+        if kind == "download_exists":
+            return [
+                f"# 断言：存在下载记录 {value!r}"
+                "（需在触发下载时收集 expect_download）"
+            ]
+        if kind == "response_status":
+            return [
+                f"# 断言：URL 匹配 {value!r} 的响应状态码为 "
+                f"{action.get('expected')}（可用 page.expect_response 校验）"
+            ]
+        if kind == "dialog_message_contains":
+            return [
+                f"# 断言：最近原生对话框消息包含 {value!r}"
+                "（需用 page.on('dialog', ...) 记录）"
             ]
         if kind == "alert_contains":
             return [

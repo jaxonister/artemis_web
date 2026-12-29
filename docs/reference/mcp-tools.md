@@ -18,6 +18,8 @@ Start a background task and return immediately.
 | `headless` | bool \| None | Override headless setting |
 | `max_steps` | int \| None | Step limit; `0` or omitted means unlimited |
 | `human_takeover` | bool | Allow human takeover; forces headed browser |
+| `storage_state` | str \| None | Optional path to load `storage_state` JSON on launch |
+| `save_storage_state` | str \| None | Optional path to save `storage_state` JSON on close |
 
 Returns `{"task_id": "...", "status": "pending"}`.
 

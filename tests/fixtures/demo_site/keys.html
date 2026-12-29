@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>按键测试</title></head>
+<body>
+  <input id="text" aria-label="文本输入">
+  <script>
+    document.addEventListener('keydown', (event) => {
+      window.__lastKeyDown = event.key;
+      window.__shiftDown = event.shiftKey;
+    });
+    document.addEventListener('keyup', (event) => {
+      window.__lastKeyUp = event.key;
+    });
+  </script>
+</body>
+</html>

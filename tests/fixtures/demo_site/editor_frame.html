@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>iframe 编辑器</title></head>
+<body contenteditable="true" aria-label="iframe 编辑器"><p>iframe 初始正文</p></body>
+<script>
+  window.__frameEditorEvents = 0;
+  document.body.addEventListener("input", () => {
+    window.__frameEditorEvents += 1;
+  });
+</script>
+</html>

@@ -7,6 +7,7 @@ from artemis_web.config.constants import (
     DEFAULT_OPENAI_MODEL,
     DEFAULT_OPENAI_TEMPERATURE,
     DEFAULT_OPENAI_TIMEOUT_SECONDS,
+    LLM_CHANNEL_OPENAI,
 )
 from artemis_web.llm.parser import extract_json
 from artemis_web.utils.logger import get_logger
@@ -25,23 +26,46 @@ class LLMClient:
         model: str = DEFAULT_OPENAI_MODEL,
         temperature: float = DEFAULT_OPENAI_TEMPERATURE,
         timeout: float = DEFAULT_OPENAI_TIMEOUT_SECONDS,
+        default_headers: dict[str, str] | None = None,
+        channel: str = LLM_CHANNEL_OPENAI,
+        session_id: str | None = None,
     ) -> None:
         resolved_key = (
             api_key.get_secret_value() if isinstance(api_key, SecretStr) else api_key
         )
         if not resolved_key:
             raise ValueError("缺少 OPENAI_API_KEY，无法创建 LLM 客户端")
-        self._client = AsyncOpenAI(
-            api_key=resolved_key,
-            base_url=base_url,
-            timeout=timeout,
-        )
+        client_kwargs: dict = {
+            "api_key": resolved_key,
+            "base_url": base_url,
+            "timeout": timeout,
+        }
+        if default_headers:
+            client_kwargs["default_headers"] = default_headers
+        self._client = AsyncOpenAI(**client_kwargs)
         self._model = model
         self._temperature = temperature
+        self._channel = channel
+        self._session_id = session_id
         self._prompt_tokens = 0
         self._completion_tokens = 0
         self._total_tokens = 0
         self._last_vision_fallback = False
+
+    @property
+    def channel(self) -> str:
+        """返回创建该客户端的 LLM 渠道名称。"""
+        return self._channel
+
+    @property
+    def model(self) -> str:
+        """返回当前使用的模型名称。"""
+        return self._model
+
+    @property
+    def session_id(self) -> str | None:
+        """返回任务级会话 ID；未使用会话标头的渠道为空。"""
+        return self._session_id
 
     @property
     def vision_fallback(self) -> bool:

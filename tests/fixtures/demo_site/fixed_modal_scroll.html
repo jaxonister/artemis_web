@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>无 ARIA 固定定位弹层</title>
+  <style>
+    body { margin: 0; height: 2400px; font-family: sans-serif; }
+    .overlay-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .overlay-panel {
+      background: #fff;
+      padding: 16px;
+      width: 340px;
+      border-radius: 6px;
+    }
+    .overlay-list {
+      height: 180px;
+      overflow-y: auto;
+      border: 1px solid #ddd;
+      padding: 4px;
+    }
+    .overlay-item {
+      display: block;
+      width: 100%;
+      height: 32px;
+      margin: 2px 0;
+    }
+  </style>
+</head>
+<body>
+  <button id="background-button">背景按钮</button>
+  <div style="height: 2200px">背景长内容</div>
+  <div id="fixed-backdrop" class="overlay-backdrop">
+    <div id="fixed-panel" class="overlay-panel">
+      <h2>固定弹层标题</h2>
+      <p id="fixed-hint">固定弹层说明（不可滚动）</p>
+      <div id="fixed-list" class="overlay-list" aria-label="固定选项列表">
+        <p id="fixed-list-intro">固定列表说明（不可滚动子元素）</p>
+        <div id="fixed-items"></div>
+      </div>
+      <button id="fixed-confirm">关闭</button>
+    </div>
+  </div>
+  <script>
+    const container = document.getElementById("fixed-items");
+    for (let index = 1; index <= 40; index += 1) {
+      const button = document.createElement("button");
+      button.className = "overlay-item";
+      button.type = "button";
+      button.textContent = `固定条目 ${index}`;
+      container.appendChild(button);
+    }
+  </script>
+</body>
+</html>

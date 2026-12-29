@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>iframe 滚动子页面</title>
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    .frame-list {
+      height: 150px;
+      overflow-y: auto;
+      border: 1px solid #ddd;
+      padding: 4px;
+    }
+    .frame-item {
+      display: block;
+      width: 100%;
+      height: 32px;
+      margin: 2px 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="frame-list" class="frame-list" aria-label="框架列表">
+    <p id="frame-intro">框架列表说明（不可滚动子元素）</p>
+    <div id="frame-items"></div>
+  </div>
+  <script>
+    const container = document.getElementById("frame-items");
+    for (let index = 1; index <= 40; index += 1) {
+      const button = document.createElement("button");
+      button.className = "frame-item";
+      button.type = "button";
+      button.textContent = `框架条目 ${index}`;
+      container.appendChild(button);
+    }
+  </script>
+</body>
+</html>

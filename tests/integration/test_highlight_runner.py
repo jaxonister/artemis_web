@@ -80,6 +80,13 @@ async def test_driver_writes_video_manifest(tmp_path: Path) -> None:
     assert manifest.exists()
     entries = json.loads(manifest.read_text(encoding="utf-8"))["videos"]
     assert len(entries) == 2
+    for entry in entries:
+        video_path = manifest.parent / entry["file"]
+        assert video_path.is_file(), entry["file"]
+        content = video_path.read_bytes()
+        assert len(content) > 0
+        # WebM 以 EBML 头开始；截断在缓冲区边界的文件通常缺少收尾信息。
+        assert content[:4] == b"\x1a\x45\xdf\xa3"
     active = [entry for entry in entries if entry["is_active"]]
     assert len(active) == 1
     assert "新页面" in unquote(active[0]["url"])

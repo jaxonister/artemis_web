@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from artemis_web.codegen.generator import TestCodeGenerator, write_test_file
 from artemis_web.config.settings import settings
 from artemis_web.constants import TaskStatus
 from artemis_web.drivers.playwright_driver import PlaywrightDriver
+from artemis_web.llm.channels import create_llm_client
 from artemis_web.llm.client import LLMClient
 from artemis_web.llm.prompts import format_elements
 from artemis_web.mcp.tools.diagnose import run_diagnosis
@@ -64,12 +66,8 @@ def _store() -> TraceStore:
 
 
 def _create_llm() -> LLMClient:
-    return LLMClient(
-        api_key=settings.OPENAI_API_KEY,
-        base_url=settings.OPENAI_BASE_URL,
-        model=settings.OPENAI_MODEL,
-        temperature=settings.OPENAI_TEMPERATURE,
-    )
+    """按当前 LLM 渠道为本次 CLI 任务创建客户端。"""
+    return create_llm_client()
 
 
 @app.command()
@@ -86,6 +84,16 @@ def run(
         "--takeover",
         help="允许人工接管（强制有头）",
     ),
+    storage_state: Path | None = typer.Option(
+        None,
+        "--storage-state",
+        help="启动时加载登录态 storage_state JSON 文件",
+    ),
+    save_storage_state: Path | None = typer.Option(
+        None,
+        "--save-storage-state",
+        help="任务结束后保存登录态到指定 JSON 文件",
+    ),
 ) -> None:
     """执行一个 Web 自动化任务。"""
     _prepare_logging()
@@ -95,6 +103,8 @@ def run(
             headed=headed,
             max_steps=max_steps,
             takeover=takeover,
+            storage_state=storage_state,
+            save_storage_state=save_storage_state,
         )
     )
 
@@ -105,6 +115,8 @@ async def _run_task(
     headed: bool,
     max_steps: int | None,
     takeover: bool,
+    storage_state: Path | None = None,
+    save_storage_state: Path | None = None,
 ) -> None:
     registry = TaskRegistry(store=_store())
     task_id = await registry.start(
@@ -113,10 +125,35 @@ async def _run_task(
         llm=_create_llm(),
         headless=resolve_cli_headless(headed),
         max_steps=max_steps,
+        storage_state=storage_state,
+        save_storage_state=save_storage_state,
     )
     console.print(f"任务已启动：{task_id}")
 
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _request_stop(signame: str) -> None:
+        if not stop_event.is_set():
+            console.print(
+                f"[yellow]收到 {signame}，正在保存状态、步骤与报告...[/yellow]"
+            )
+        stop_event.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(
+                sig,
+                _request_stop,
+                sig.name,
+            )
+        except (NotImplementedError, RuntimeError):
+            pass
+
     while True:
+        if stop_event.is_set():
+            await registry.stop(task_id)
+            stop_event.clear()
         status = registry.get(task_id)
         state = status.get("status")
         if state == TaskStatus.WAITING_FOR_HUMAN.value:
@@ -129,22 +166,44 @@ async def _run_task(
             break
         await asyncio.sleep(1)
 
+    # 终态只会在驱动关闭、录屏封装与清单写入完成后写入；这里再等待
+    # TaskRegistry 任务真正结束，确保报告生成等收尾工作全部完成。
+    await registry.wait(task_id)
+    status = registry.get(task_id)
     console.print_json(data=status)
     task_dir = registry.store.task_dir(task_id)
     console.print(f"trace 目录：{task_dir}")
     try:
-        markdown_path, html_path = write_reports(task_dir)
+        markdown_path, html_path = _ensure_reports(task_dir)
         console.print(f"报告：{markdown_path} / {html_path}")
     except Exception as error:  # noqa: BLE001
         console.print(f"[red]生成报告失败：{error}[/red]")
     exit_code = status_to_exit_code(str(status.get("status", "")))
     if settings.ARTEMIS_WEB_CLI_FORCE_EXIT:
-        # 任务终态与报告都已写入，直接退出，避免 Playwright 关闭协程
-        # 在个别页面上不响应取消而拖住 CLI / 批处理进程。
+        # 任务终态、驱动关闭与报告均已完成，才允许强制退出，避免 Playwright
+        # 关闭协程在个别页面上不响应取消而拖住 CLI / 批处理进程。
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(exit_code)
     raise typer.Exit(code=exit_code)
+
+
+def _ensure_reports(task_dir: Path) -> tuple[Path, Path]:
+    """确保报告文件存在并返回 Markdown/HTML 路径。
+
+    最终报告由 ``TaskRegistry`` 在终态写入后统一生成；CLI 仅在任务结束时
+    检查报告是否齐全，缺失时才兜底补写，避免与 TaskRegistry 并发写同一文件。
+    """
+    markdown_path = task_dir / "report.md"
+    html_path = task_dir / "report.html"
+    json_path = task_dir / "report.json"
+    if (
+        markdown_path.exists()
+        and html_path.exists()
+        and json_path.exists()
+    ):
+        return markdown_path, html_path
+    return write_reports(task_dir)
 
 
 @app.command()
@@ -312,6 +371,11 @@ def replay(
                 False if headed else settings.BROWSER_HEADLESS
             ),
             timeout_ms=settings.BROWSER_TIMEOUT_MS,
+            action_timeout_ms=settings.ARTEMIS_WEB_ACTION_TIMEOUT_MS,
+            viewport_width=settings.BROWSER_VIEWPORT_WIDTH,
+            viewport_height=settings.BROWSER_VIEWPORT_HEIGHT,
+            storage_state=settings.ARTEMIS_WEB_STORAGE_STATE,
+            save_storage_state=settings.ARTEMIS_WEB_SAVE_STORAGE_STATE,
         )
         await driver.launch()
         try:
@@ -347,6 +411,11 @@ def extract(
             engine=settings.BROWSER_ENGINE,
             headless=True,
             timeout_ms=settings.BROWSER_TIMEOUT_MS,
+            action_timeout_ms=settings.ARTEMIS_WEB_ACTION_TIMEOUT_MS,
+            viewport_width=settings.BROWSER_VIEWPORT_WIDTH,
+            viewport_height=settings.BROWSER_VIEWPORT_HEIGHT,
+            storage_state=settings.ARTEMIS_WEB_STORAGE_STATE,
+            save_storage_state=settings.ARTEMIS_WEB_SAVE_STORAGE_STATE,
         )
         await driver.launch()
         try:

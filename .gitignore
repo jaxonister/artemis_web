@@ -11,3 +11,6 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+# 登录态文件可能包含 cookie/localStorage 凭证
+storage_state*.json
+*.storage_state.json

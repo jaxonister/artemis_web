@@ -504,17 +504,8 @@
             }
             if (node.tagName) {
                 if (tagName === "iframe") {
-                    try {
-                        const iframeDoc = node.contentDocument || node.contentWindow?.document;
-                        if (iframeDoc) {
-                            for (const child of iframeDoc.childNodes) {
-                                const domElement = buildDomTree(child, node, false);
-                                if (domElement) nodeData.children.push(domElement);
-                            }
-                        }
-                    } catch (error) {
-                        // cross-origin iframe
-                    }
+                    // iframe 内部由驱动按 page.frames 分别执行本脚本提取，
+                    // 主页面不再递归 contentDocument，避免重复与跨域定位失败。
                 } else if (
                     node.isContentEditable ||
                     node.getAttribute("contenteditable") === "true"
@@ -597,12 +588,86 @@
         switch: "开关",
     };
 
+    const findLabelControl = (label) => {
+        try {
+            if (label.control && label.control.tagName) {
+                const controlTag =
+                    label.control.tagName.toLowerCase();
+                const controlType = (
+                    label.control.getAttribute("type") || ""
+                ).toLowerCase();
+                if (
+                    controlTag === "input"
+                    && (controlType === "checkbox"
+                        || controlType === "radio")
+                ) {
+                    return label.control;
+                }
+            }
+        } catch (error) {
+            // ignore
+        }
+        return label.querySelector(
+            'input[type="checkbox"], input[type="radio"],'
+            + ' [role="checkbox"], [role="radio"], [role="switch"]'
+        );
+    };
+
+    const labelControlRole = (label) => {
+        const control = findLabelControl(label);
+        if (!control) return "";
+        const tag = control.tagName.toLowerCase();
+        const type = (
+            control.getAttribute("type") || ""
+        ).toLowerCase();
+        if (tag === "input" && type === "checkbox") return "checkbox";
+        if (tag === "input" && type === "radio") return "radio";
+        const role = (
+            control.getAttribute("role") || ""
+        ).toLowerCase();
+        if (["checkbox", "radio", "switch"].includes(role)) {
+            return role;
+        }
+        return controlKind(control);
+    };
+
+    const findControlLabel = (element) => {
+        try {
+            const parentLabel = element.closest
+                ? element.closest("label")
+                : null;
+            if (parentLabel && labelControlRole(parentLabel)) {
+                return parentLabel;
+            }
+        } catch (error) {
+            // ignore
+        }
+        const id = element.getAttribute
+            ? element.getAttribute("id")
+            : "";
+        if (id) {
+            try {
+                const label = document.querySelector(
+                    `label[for="${CSS.escape(id)}"]`
+                );
+                if (label && labelControlRole(label)) return label;
+            } catch (error) {
+                // ignore
+            }
+        }
+        return null;
+    };
+
     const inferRole = (element) => {
         const role = (element.getAttribute("role") || "").toLowerCase();
         if (role) return role;
+        const tag = element.tagName.toLowerCase();
+        if (tag === "label") {
+            const labelKind = labelControlRole(element);
+            if (labelKind) return labelKind;
+        }
         const kind = controlKind(element);
         if (kind && !element.querySelector(CONTROL_SELECTOR)) return kind;
-        const tag = element.tagName.toLowerCase();
         if (tag === "button") return "button";
         if (tag === "a") return "link";
         if (tag === "select") return "combobox";
@@ -617,6 +682,126 @@
         return "";
     };
 
+    const normalizeText = (value) =>
+        String(value || "").replace(/\s+/g, " ").trim();
+
+    const labelTextFor = (element) => {
+        try {
+            if (element.labels && element.labels.length) {
+                const parts = Array.from(element.labels)
+                    .map((label) =>
+                        normalizeText(label.innerText || label.textContent)
+                    )
+                    .filter(Boolean);
+                if (parts.length) return parts.join(" ");
+            }
+            if (element.id) {
+                const label = document.querySelector(
+                    `label[for="${CSS.escape(element.id)}"]`
+                );
+                if (label) {
+                    const text = normalizeText(
+                        label.innerText || label.textContent
+                    );
+                    if (text) return text;
+                }
+            }
+            const parentLabel = element.closest
+                ? element.closest("label")
+                : null;
+            if (parentLabel) {
+                const text = normalizeText(
+                    parentLabel.innerText || parentLabel.textContent
+                );
+                if (text) return text;
+            }
+        } catch (error) {
+            return "";
+        }
+        return "";
+    };
+
+    const associatedSelectLabel = (element) => {
+        try {
+            const container =
+                element.closest(".select2-container")
+                || element.closest(".select2-selection, .select2");
+            if (!container) return "";
+            for (const sibling of [
+                container.previousElementSibling,
+                container.nextElementSibling,
+            ]) {
+                if (
+                    sibling &&
+                    sibling.tagName &&
+                    sibling.tagName.toLowerCase() === "select"
+                ) {
+                    const label =
+                        labelTextFor(sibling) ||
+                        normalizeText(sibling.getAttribute("aria-label")) ||
+                        normalizeText(sibling.getAttribute("title"));
+                    if (label) return label;
+                }
+            }
+            const containerId = container.id || "";
+            const match = containerId.match(/^select2-(.+)-container$/);
+            if (match) {
+                const select = document.getElementById(match[1]);
+                if (select) {
+                    const label =
+                        labelTextFor(select) ||
+                        normalizeText(select.getAttribute("aria-label")) ||
+                        normalizeText(select.getAttribute("title"));
+                    if (label) return label;
+                }
+            }
+        } catch (error) {
+            return "";
+        }
+        return "";
+    };
+
+    const isDecorativeComboboxChild = (element) => {
+        try {
+            if (
+                element.matches(
+                    ".select2-selection__rendered, .select2-selection__arrow,"
+                    + " .select2-selection__choice,"
+                    + " .select2-selection__placeholder,"
+                    + " .select2-selection__clear"
+                )
+            ) {
+                return true;
+            }
+        } catch (error) {
+            // ignore
+        }
+        const tag = element.tagName.toLowerCase();
+        if (["input", "select", "textarea"].includes(tag)) return false;
+        if (
+            element.classList &&
+            element.classList.contains("select2-search__field")
+        ) {
+            return false;
+        }
+        try {
+            if (element.closest(".select2-results")) return false;
+        } catch (error) {
+            // ignore
+        }
+        let ancestor = null;
+        try {
+            ancestor = element.closest(
+                '[role="combobox"], .select2-selection'
+            );
+        } catch (error) {
+            ancestor = null;
+        }
+        if (!ancestor || ancestor === element) return false;
+        const role = (element.getAttribute("role") || "").toLowerCase();
+        return role === "textbox" || role === "combobox";
+    };
+
     const inferName = (element) => {
         const aria = (element.getAttribute("aria-label") || "").trim();
         if (aria) return aria.slice(0, 60);
@@ -628,16 +813,49 @@
         if (kind && !element.querySelector(CONTROL_SELECTOR)) {
             return CONTROL_NAMES[kind];
         }
+        const tag = element.tagName.toLowerCase();
+        const marker = `${element.className || ""} ${element.id || ""}`
+            .toLowerCase();
+        if (
+            tag !== "label" &&
+            (marker.includes("select2-selection") ||
+                marker.includes("select2-container"))
+        ) {
+            const selectLabel = associatedSelectLabel(element);
+            if (selectLabel) return selectLabel.slice(0, 60);
+        }
+        if (["input", "select", "textarea"].includes(tag)) {
+            const label = labelTextFor(element);
+            if (label) return label.slice(0, 60);
+            const fallbackAttrs = ["placeholder", "title", "alt"];
+            for (const attr of fallbackAttrs) {
+                const value = (element.getAttribute(attr) || "").trim();
+                if (value) return value.slice(0, 60);
+            }
+            const nameAttr = (element.getAttribute("name") || "").trim();
+            if (nameAttr) return nameAttr.slice(0, 60);
+            const idAttr = (element.getAttribute("id") || "").trim();
+            if (idAttr) return idAttr.slice(0, 60);
+            return "";
+        }
         const text = (element.innerText || element.textContent || "")
             .replace(/\s+/g, " ")
             .trim();
         if (text) return text.slice(0, 60);
-        // 输入框没有文本，退回 placeholder / title / alt，避免只给出空名字。
+        if (tag === "label") {
+            const labelKind = labelControlRole(element);
+            if (labelKind) return CONTROL_NAMES[labelKind];
+        }
+        // 非表单元素没有文本时，退回 placeholder / title / alt / name / id。
         const fallbackAttrs = ["placeholder", "title", "alt"];
         for (const attr of fallbackAttrs) {
             const value = (element.getAttribute(attr) || "").trim();
             if (value) return value.slice(0, 60);
         }
+        const nameAttr = (element.getAttribute("name") || "").trim();
+        if (nameAttr) return nameAttr.slice(0, 60);
+        const idAttr = (element.getAttribute("id") || "").trim();
+        if (idAttr) return idAttr.slice(0, 60);
         return "";
     };
 
@@ -767,6 +985,9 @@
             element = null;
         }
         if (!element || isNoise(element)) continue;
+        if (isDecorativeComboboxChild(element)) continue;
+        const controlLabel = findControlLabel(element);
+        if (controlLabel && controlLabel !== element) continue;
         const rect = element.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
         seenXpaths.add(xpath);
@@ -784,6 +1005,8 @@
     for (const element of controls) {
         if (!element.isConnected) continue;
         if (element.querySelector(CONTROL_SELECTOR)) continue;
+        const controlLabel = findControlLabel(element);
+        if (controlLabel && controlLabel !== element) continue;
         if (!isRenderable(element) || isNoise(element)) continue;
         const xpath = buildXpath(element);
         if (!xpath || seenXpaths.has(xpath)) continue;

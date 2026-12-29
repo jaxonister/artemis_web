@@ -4,7 +4,13 @@ import asyncio
 import re
 from typing import Protocol
 
+from artemis_web.config.constants import LLM_CHANNEL_OPENCODE_GO
 from artemis_web.config.settings import settings
+from artemis_web.llm.channels import (
+    OpenAIChannel,
+    OpenCodeGoChannel,
+    resolve_secret_value,
+)
 from artemis_web.llm.client import LLMClient
 
 
@@ -163,19 +169,77 @@ class ModelOcr:
         return cleaned
 
 
-def build_ocr_handler() -> ModelOcr | None:
-    """按配置创建 OCR 处理器；缺少密钥时返回 None。"""
-    api_key = settings.OCR_API_KEY or settings.OPENAI_API_KEY
-    if not api_key:
-        return None
-    client = LLMClient(
-        api_key=api_key,
-        base_url=settings.OCR_BASE_URL or settings.OPENAI_BASE_URL,
-        model=settings.OCR_MODEL or settings.OPENAI_MODEL,
-        temperature=settings.OCR_TEMPERATURE,
-        timeout=settings.ARTEMIS_WEB_OCR_TIMEOUT_SECONDS,
+def _normalize_base_url(value: str | None) -> str:
+    """规范化接口地址，便于比较是否指向同一网关。"""
+    return (value or "").strip().rstrip("/")
+
+
+def _uses_opencode_go_gateway() -> bool:
+    """opencode_go 渠道下 OCR 是否仍走共用 OPENAI_* 网关。"""
+    if settings.LLM_CHANNEL != LLM_CHANNEL_OPENCODE_GO:
+        return False
+    ocr_base_url = _normalize_base_url(settings.OCR_BASE_URL)
+    if not ocr_base_url:
+        return True
+    return ocr_base_url == _normalize_base_url(
+        settings.OPENAI_BASE_URL
     )
+
+
+def _wrap_ocr_client(client: LLMClient) -> ModelOcr:
+    """用配置好的客户端构造 OCR 处理器。"""
     return ModelOcr(
         client=client,
         timeout_seconds=settings.ARTEMIS_WEB_OCR_TIMEOUT_SECONDS,
+    )
+
+
+def _build_independent_ocr_handler(
+    *,
+    base_url: str | None,
+) -> ModelOcr | None:
+    """构造显式独立 OCR 供应商的处理器，不附加渠道会话标头。"""
+    api_key = settings.OCR_API_KEY or settings.OPENAI_API_KEY
+    if not resolve_secret_value(api_key):
+        return None
+    client = OpenAIChannel(
+        api_key=api_key,
+        base_url=base_url,
+        model=settings.OCR_MODEL or settings.OPENAI_MODEL,
+        temperature=settings.OCR_TEMPERATURE,
+        timeout=settings.ARTEMIS_WEB_OCR_TIMEOUT_SECONDS,
+    ).create_client()
+    return _wrap_ocr_client(client)
+
+
+def build_ocr_handler(*, session_id: str | None = None) -> ModelOcr | None:
+    """按配置创建 OCR 处理器；缺少密钥时返回 None。
+
+    ``openai`` 渠道保持现有逻辑：``OCR_*`` 留空时回退到 ``OPENAI_*``，
+    不附加任何自定义请求头。
+
+    ``opencode_go`` 渠道下，OCR 走共用 ``OPENAI_*`` 网关时优先复用任务
+    :paramref:`session_id`（未传入时生成新的 UUID v4），以保证与主请求
+    使用同一 ``x-opencode-session``；显式配置其它独立供应商地址时按其
+    配置创建客户端。
+    """
+    if settings.LLM_CHANNEL == LLM_CHANNEL_OPENCODE_GO:
+        if not _uses_opencode_go_gateway():
+            return _build_independent_ocr_handler(
+                base_url=settings.OCR_BASE_URL,
+            )
+        api_key = settings.OCR_API_KEY or settings.OPENAI_API_KEY
+        if not resolve_secret_value(api_key):
+            return None
+        channel = OpenCodeGoChannel(
+            api_key=api_key,
+            base_url=settings.OCR_BASE_URL or settings.OPENAI_BASE_URL,
+            model=settings.OCR_MODEL or settings.OPENAI_MODEL,
+            temperature=settings.OCR_TEMPERATURE,
+            timeout=settings.ARTEMIS_WEB_OCR_TIMEOUT_SECONDS,
+            session_id=session_id,
+        )
+        return _wrap_ocr_client(channel.create_client())
+    return _build_independent_ocr_handler(
+        base_url=settings.OCR_BASE_URL or settings.OPENAI_BASE_URL,
     )

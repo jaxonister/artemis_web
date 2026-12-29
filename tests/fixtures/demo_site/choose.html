@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>自定义下拉</title>
+  <style>
+    [hidden] { display: none !important; }
+    .dropdown-panel {
+      position: absolute;
+      background: #fff;
+      border: 1px solid #ccc;
+      padding: 4px 0;
+      min-width: 120px;
+    }
+    .dropdown-panel [role="option"],
+    .dropdown-panel li {
+      padding: 4px 8px;
+      cursor: pointer;
+      list-style: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>自定义下拉</h1>
+
+  <button id="city-trigger" type="button" role="combobox"
+          aria-haspopup="listbox" aria-expanded="false"
+          aria-label="城市选择" onclick="openCity()">请选择城市</button>
+  <input id="city-value" type="hidden" value="">
+  <div id="city-panel" class="dropdown-panel" role="listbox"
+       aria-label="城市选项" hidden>
+    <div role="option" id="opt-beijing" tabindex="-1"
+         onclick="selectCity('北京')">北京</div>
+    <div role="option" id="opt-shanghai" tabindex="-1"
+         onclick="selectCity('上海')">上海</div>
+    <div role="option" id="opt-pudong" tabindex="-1"
+         onclick="selectCity('上海浦东')">上海浦东</div>
+    <div role="option" id="opt-shenzhen" tabindex="-1"
+         onclick="selectCity('深圳')">深圳</div>
+  </div>
+  <p id="city-result">尚未选择</p>
+
+  <button id="dept-trigger" type="button" aria-haspopup="listbox"
+          aria-expanded="false" aria-label="部门选择"
+          onclick="openDept()">请选择部门</button>
+  <input id="dept-value" type="hidden" value="">
+  <ul id="dept-panel" class="dropdown-panel" role="listbox"
+      aria-label="部门选项" hidden>
+    <li onclick="selectDept('研发部')">研发部</li>
+    <li onclick="selectDept('产品部')">产品部</li>
+    <li onclick="selectDept('测试部')">测试部</li>
+  </ul>
+  <p id="dept-result">尚未选择</p>
+
+  <script>
+    function openCity() {
+      document.getElementById('city-panel').hidden = false;
+      document.getElementById('city-trigger')
+        .setAttribute('aria-expanded', 'true');
+    }
+    function selectCity(name) {
+      document.getElementById('city-value').value = name;
+      document.getElementById('city-trigger').innerText = name;
+      document.getElementById('city-trigger')
+        .setAttribute('aria-expanded', 'false');
+      document.getElementById('city-result').innerText = '已选择：' + name;
+      document.getElementById('city-panel').hidden = true;
+      window.__selectedCity = name;
+    }
+    function openDept() {
+      document.getElementById('dept-panel').hidden = false;
+      document.getElementById('dept-trigger')
+        .setAttribute('aria-expanded', 'true');
+    }
+    function selectDept(name) {
+      document.getElementById('dept-value').value = name;
+      document.getElementById('dept-trigger').innerText = name;
+      document.getElementById('dept-trigger')
+        .setAttribute('aria-expanded', 'false');
+      document.getElementById('dept-result').innerText = '已选择：' + name;
+      document.getElementById('dept-panel').hidden = true;
+      window.__selectedDept = name;
+    }
+  </script>
+</body>
+</html>

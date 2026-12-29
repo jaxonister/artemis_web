@@ -76,7 +76,13 @@ class TraceRecorder:
             "timings": timings or {},
             "timestamp": time.time(),
         }
+        steps = [
+            existing
+            for existing in steps
+            if int(existing.get("index", 0) or 0) != index
+        ]
         steps.append(record)
+        steps.sort(key=lambda item: int(item.get("index", 0) or 0))
         atomic_write_json(trace_path, steps)
         atomic_write_json(task_dir / "steps" / f"{index:04d}.json", record)
         if elements is not None:
@@ -98,6 +104,16 @@ class TraceRecorder:
 
     def finalize(self, *, result: RunResultLike) -> None:
         """写入任务最终状态。"""
+        failure_scene = getattr(result, "failure_scene", None)
+        extra: dict[str, Any] = {}
+        if failure_scene:
+            extra["failure_scene"] = failure_scene
+        parse_stats = getattr(result, "parse_failure_stats", None)
+        if parse_stats:
+            extra["parse_failure_stats"] = parse_stats
+        last_raw_output = getattr(result, "last_raw_output", "")
+        if last_raw_output:
+            extra["last_raw_output"] = last_raw_output
         self._store.write_status(
             task_id=self._task_id,
             status=result.status,
@@ -113,4 +129,5 @@ class TraceRecorder:
             prompt_tokens=result.prompt_tokens,
             completion_tokens=result.completion_tokens,
             total_tokens=result.total_tokens,
+            **extra,
         )

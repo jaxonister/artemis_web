@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>坐标拖拽测试</title></head>
+<body style="margin:0">
+  <div id="knob" style="position:fixed;left:100px;top:180px;
+       width:40px;height:40px;background:#e33"></div>
+  <script>
+    const knob = document.getElementById('knob');
+    let dragging = false;
+    let startX = 0;
+    let left = 100;
+    knob.addEventListener('mousedown', (event) => {
+      dragging = true;
+      startX = event.clientX;
+      left = parseFloat(knob.style.left);
+    });
+    document.addEventListener('mousemove', (event) => {
+      if (!dragging) return;
+      const delta = event.clientX - startX;
+      knob.style.left = (left + delta) + 'px';
+      window.__dx = delta;
+    });
+    document.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      window.__dragEnd = 1;
+    });
+  </script>
+</body>
+</html>

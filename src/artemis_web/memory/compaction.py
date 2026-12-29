@@ -86,6 +86,30 @@ def _action_detail(step: StepRecord) -> str:
         if index is not None:
             return f" index={index}"
         return ""
+    if name == "choose":
+        parts: list[str] = []
+        if action.get("option") is not None:
+            parts.append(
+                f"option=\"{_clip(str(action.get('option')), 60)}\""
+            )
+        if action.get("option_ref") is not None:
+            parts.append(f"option_ref={action.get('option_ref')}")
+        if action.get("index") is not None:
+            parts.append(f"index={action.get('index')}")
+        if action.get("exact"):
+            parts.append("exact=true")
+        return " " + " ".join(parts) if parts else ""
+    if name == "date":
+        return f" value=\"{_clip(str(action.get('value')), 40)}\""
+    if name == "clipboard":
+        operation = action.get("operation", "read")
+        if operation == "write":
+            text_value = str(action.get("text") or "")
+            return (
+                f" operation=write text=\"***\""
+                f" text_len={len(text_value)}"
+            )
+        return f" operation={operation}"
     if name == "read":
         kind = action.get("kind", "text")
         frame = action.get("frame_index")
@@ -107,14 +131,91 @@ def _action_detail(step: StepRecord) -> str:
     if name == "wait":
         if action.get("kind", "seconds") == "seconds":
             return f" seconds={action.get('seconds')}"
+        if action.get("kind") == "response":
+            parts = [
+                "kind=response",
+                f"value={_clip(str(action.get('value', '')), 100)}",
+            ]
+            if action.get("status") is not None:
+                parts.append(f"status={action.get('status')}")
+            if action.get("method"):
+                parts.append(f"method={action.get('method')}")
+            return " " + " ".join(parts)
         return f" kind={action.get('kind')} value={action.get('value', '')}"
+    if name == "download":
+        target = _describe_target(step).strip() or str(
+            action.get("ref", "")
+        )
+        parts = [f"target={target}"]
+        if action.get("filename"):
+            parts.append(
+                f"filename=\"{_clip(str(action.get('filename')), 60)}\""
+            )
+        if action.get("timeout_ms"):
+            parts.append(f"timeout_ms={action.get('timeout_ms')}")
+        return " " + " ".join(parts)
+    if name == "viewport":
+        return f" {action.get('width')}x{action.get('height')}"
+    if name == "drag_xy":
+        return (
+            f" ({action.get('from_x')}, {action.get('from_y')})"
+            f" -> ({action.get('to_x')}, {action.get('to_y')})"
+            f" steps={action.get('steps')}"
+        )
+    if name in {"key_down", "key_up"}:
+        return f" key={action.get('key', '')}"
+    if name == "storage":
+        scope = action.get("scope", "local")
+        operation = action.get("operation", "get")
+        key = action.get("key")
+        parts = [f"scope={scope}", f"operation={operation}"]
+        if key is not None:
+            parts.append(f"key={_clip(str(key), 60)}")
+        if operation == "set":
+            parts.append('value="***"')
+        return " " + " ".join(parts)
+    if name == "cookie":
+        parts = [f"operation={action.get('operation', 'list')}"]
+        if action.get("name"):
+            parts.append(f"name={_clip(str(action.get('name')), 60)}")
+        if action.get("url"):
+            parts.append(f"url={_clip(str(action.get('url')), 100)}")
+        if action.get("domain"):
+            parts.append(f"domain={action.get('domain')}")
+        if action.get("path"):
+            parts.append(f"path={action.get('path')}")
+        return " " + " ".join(parts)
+    if name == "assert":
+        parts = [f"kind={action.get('kind', '')}"]
+        if action.get("ref"):
+            parts.append(str(action.get("ref")))
+        if action.get("value") is not None:
+            parts.append(
+                f"value=\"{_clip(str(action.get('value')), 80)}\""
+            )
+        if action.get("expected") is not None:
+            parts.append(f"expected={action.get('expected')}")
+        if action.get("attribute"):
+            parts.append(f"attribute={action.get('attribute')}")
+        return " " + " ".join(parts)
+    if name == "upload":
+        files = action.get("files") or []
+        return f" files={len(files)}"
     if name in {"batch", "click_sequence"}:
         return " " + _clip(
             json.dumps(action, ensure_ascii=False),
             160,
         )
-    if name == "click" and action.get("dialog_text"):
-        return f" dialog_text=\"{_clip(str(action.get('dialog_text')), 40)}\""
+    if name == "click":
+        parts = []
+        dialog_action = action.get("dialog_action")
+        if dialog_action and dialog_action != "accept":
+            parts.append(f"dialog_action={dialog_action}")
+        if action.get("dialog_text") is not None:
+            parts.append(
+                f"dialog_text=\"{_clip(str(action.get('dialog_text')), 40)}\""
+            )
+        return " " + " ".join(parts) if parts else ""
     return ""
 
 
@@ -126,7 +227,17 @@ def _summary_line(step: StepRecord) -> str:
         f"{_describe_target(step)}"
         f"{_action_detail(step)} → {step.status}"
     )
-    message = _clip(step.message, _OLD_MESSAGE_MAX_CHARS)
+    if action_name == "clipboard":
+        operation = str(step.action.get("operation", "read"))
+        message = (
+            "读取结果：***（内容已隐藏）"
+            if operation == "read"
+            else "已写入剪贴板：***"
+        )
+        if step.status != "ok":
+            message = _clip(step.message, _OLD_MESSAGE_MAX_CHARS)
+    else:
+        message = _clip(step.message, _OLD_MESSAGE_MAX_CHARS)
     if message:
         line += f" {message}"
     memory = str(

@@ -116,3 +116,57 @@ async def test_flash_runner_retries_invalid_llm_output(driver, fake_llm) -> None
     result = await runner.run(goal="重试")
     assert result.status == TaskStatus.SUCCESS
     assert result.summary == "重试成功"
+
+
+class SlowLlm:
+    """用于验证单步超时的假模型。"""
+
+    async def complete_json(self, **kwargs) -> dict:
+        import asyncio
+
+        await asyncio.sleep(10)
+        return {"action": "finish", "status": "success", "summary": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_single_step_timeout_fails(driver) -> None:
+    """单步超过配置超时应记录明确失败原因并结束任务。"""
+    import time
+
+    from artemis_web.config.constants import ERROR_CODE_STEP_TIMEOUT
+
+    runner = FlashRunner(
+        driver=driver,
+        llm=SlowLlm(),
+        max_steps=3,
+        step_timeout_seconds=0.2,
+    )
+    started = time.monotonic()
+    result = await runner.run(goal="单步超时")
+    elapsed = time.monotonic() - started
+    assert result.status is TaskStatus.FAILED
+    assert result.error == ERROR_CODE_STEP_TIMEOUT
+    assert "单步执行超时" in result.summary
+    assert elapsed < 2
+    assert runner.transcript.steps
+    assert runner.transcript.steps[-1].action["action"] == "step_timeout"
+
+
+@pytest.mark.asyncio
+async def test_flash_runner_task_timeout_returns_failed(driver) -> None:
+    """任务自身超时应返回失败结果，而不是无限等待。"""
+    import time
+
+    runner = FlashRunner(
+        driver=driver,
+        llm=SlowLlm(),
+        max_steps=3,
+        task_timeout_seconds=0.2,
+        step_timeout_seconds=120,
+    )
+    started = time.monotonic()
+    result = await runner.run(goal="任务超时")
+    assert result.status is TaskStatus.FAILED
+    assert result.error == "timeout"
+    assert "任务执行超时" in result.summary
+    assert time.monotonic() - started < 2

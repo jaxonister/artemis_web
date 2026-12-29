@@ -2,7 +2,13 @@
 
 from artemis_web.agents.flash.runner import FlashRunner
 from artemis_web.drivers.types import ElementDescriptor
-from artemis_web.llm.schemas import ClickAction, ReadAction, ScrollAction
+from artemis_web.llm.schemas import (
+    CheckAction,
+    ClickAction,
+    PressKeyAction,
+    ReadAction,
+    ScrollAction,
+)
 
 
 def _element(ref: str, *, name: str = "课程") -> ElementDescriptor:
@@ -93,3 +99,32 @@ def test_action_key_includes_scroll_parameters() -> None:
         target_element=None,
     )
     assert len({first, second, third, fourth, fifth}) == 5
+
+
+def test_action_key_tracks_target_value_for_repeated_protection() -> None:
+    """目标 value 变化应生成不同动作键，避免滑块连续按键被误判重复。"""
+    action = PressKeyAction(key="ArrowLeft", ref="e1")
+    value_100 = _element("e1").model_copy(
+        update={"role": "slider", "tag": "input", "value": "100"}
+    )
+    value_99 = value_100.model_copy(update={"value": "99"})
+    value_100_again = value_100.model_copy()
+
+    assert FlashRunner._action_key(
+        action=action, target_element=value_100
+    ) != FlashRunner._action_key(action=action, target_element=value_99)
+    assert FlashRunner._action_key(
+        action=action, target_element=value_100
+    ) == FlashRunner._action_key(action=action, target_element=value_100_again)
+
+
+def test_action_key_tracks_target_checked_state() -> None:
+    """目标 checked 状态变化也应视为不同动作键。"""
+    action = CheckAction(checked=True, ref="e1")
+    unchecked = _element("e1").model_copy(
+        update={"role": "checkbox", "tag": "input", "checked": False}
+    )
+    checked = unchecked.model_copy(update={"checked": True})
+    assert FlashRunner._action_key(
+        action=action, target_element=unchecked
+    ) != FlashRunner._action_key(action=action, target_element=checked)

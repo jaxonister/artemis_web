@@ -1,6 +1,7 @@
 """执行报告单元测试。"""
 
 import json
+from html.parser import HTMLParser
 from pathlib import Path
 
 from artemis_web.reporting import write_reports
@@ -182,6 +183,47 @@ def test_video_artifacts_fallback_to_latest(tmp_path: Path) -> None:
     os.utime(new, (2000, 2000))
     artifacts = build_artifacts(tmp_path)
     assert artifacts["video"] == "playwright/video/page_new.webm"
+
+
+def test_video_artifacts_skip_empty_and_missing_files(
+    tmp_path: Path,
+) -> None:
+    """清单与兜底扫描都不引用空文件或缺失文件。"""
+    video_dir = tmp_path / "playwright" / "video"
+    video_dir.mkdir(parents=True)
+    (video_dir / "empty.webm").write_bytes(b"")
+    (video_dir / "valid.webm").write_bytes(b"video")
+    (tmp_path / "playwright" / "videos.json").write_text(
+        json.dumps(
+            {
+                "videos": [
+                    {
+                        "file": "video/empty.webm",
+                        "url": "https://x.test/empty",
+                        "is_active": True,
+                    },
+                    {
+                        "file": "video/missing.webm",
+                        "url": "https://x.test/missing",
+                        "is_active": False,
+                    },
+                    {
+                        "file": "video/valid.webm",
+                        "url": "https://x.test/valid",
+                        "is_active": False,
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    artifacts = build_artifacts(tmp_path)
+    assert artifacts["video"] == "playwright/video/valid.webm"
+    assert "video_2" not in artifacts
+
+    (tmp_path / "playwright" / "videos.json").unlink()
+    (video_dir / "valid.webm").unlink()
+    assert "video" not in build_artifacts(tmp_path)
 
 
 def _timed_steps() -> list[dict]:
@@ -409,3 +451,348 @@ def test_report_shows_batch_sub_actions() -> None:
     assert "sub-actions" in html
     assert "填写" in html
     assert "用户名" in html
+
+
+def test_report_shows_failure_scene_evidence() -> None:
+    """失败现场应在 Markdown 与 HTML 报告中展示证据链接。"""
+    status = {
+        "task_id": "t1",
+        "status": "failed",
+        "goal": "打开页面",
+        "error": "custom_js_error",
+        "failure_scene": {
+            "url": "https://example.test/slow",
+            "title": "慢页面",
+            "screenshot": "screenshots/failure_snapshot.png",
+            "dom_html": "dom/failure_snapshot.html",
+            "metadata": "dom/failure_snapshot.json",
+            "html_truncated": False,
+            "errors": ["页面已关闭"],
+        },
+    }
+    markdown = render_markdown(status=status, steps=[])
+    assert "## 失败现场" in markdown
+    assert "https://example.test/slow" in markdown
+    assert "screenshots/failure_snapshot.png" in markdown
+    assert "dom/failure_snapshot.html" in markdown
+    html = render_html(status=status, steps=[])
+    assert 'id="failure-scene"' in html
+    assert "失败现场" in html
+    assert "screenshots/failure_snapshot.png" in html
+    assert "dom/failure_snapshot.html" in html
+    assert "页面已关闭" in html
+
+
+_VOID_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+
+class _ReportParser(HTMLParser):
+    """解析报告 DOM，收集标签、article 属性与脚本内容。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[str] = []
+        self.articles: list[dict] = []
+        self.script_texts: list[str] = []
+        self._current: dict | None = None
+        self._depth = 0
+        self._in_script = False
+
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        self.tags.append(tag)
+        if tag == "script":
+            self._in_script = True
+        if tag == "article":
+            self._current = {
+                "id": dict(attrs).get("id", ""),
+                "attrs": dict(attrs),
+                "text": [],
+            }
+            self.articles.append(self._current)
+            self._depth = 0
+        if self._current is not None and tag not in _VOID_TAGS:
+            self._depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_script = False
+        if self._current is not None and tag not in _VOID_TAGS:
+            self._depth -= 1
+            if self._depth <= 0:
+                self._current = None
+                self._depth = 0
+
+    def handle_data(self, data: str) -> None:
+        if self._in_script:
+            self.script_texts.append(data)
+        if self._current is not None:
+            self._current["text"].append(data)
+
+
+def _frame_message(*, srcdocs: list[str]) -> str:
+    """构造 read(kind="frame") 的 JSON 消息。"""
+    frames = [
+        {
+            "frame_index": 0,
+            "parent_frame_index": None,
+            "depth": 0,
+            "name": "",
+            "id": "",
+            "src": "",
+            "srcdoc": "",
+            "url": "https://example.test/nested-frames/",
+            "bbox": None,
+        }
+    ]
+    for frame_index, srcdoc in enumerate(srcdocs, start=1):
+        frames.append(
+            {
+                "frame_index": frame_index,
+                "parent_frame_index": 0,
+                "depth": 1,
+                "name": f"frame-{frame_index}",
+                "id": f"frame-{frame_index}",
+                "src": "",
+                "srcdoc": srcdoc,
+                "url": "about:srcdoc",
+                "bbox": {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "width": 300.0,
+                    "height": 100.0,
+                },
+            }
+        )
+    return "读取结果：" + json.dumps(frames, ensure_ascii=False)
+
+
+def test_html_report_escapes_message_and_attributes() -> None:
+    """消息中的标签与引号必须转义，不能注入节点或打断属性。"""
+    injection = '"</div><script>alert(1)</script><html><body>x</body></html>'
+    html = render_html(
+        status={"task_id": "t", "status": "failed", "goal": "转义"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "click", "ref": "e1"},
+                "result": {"status": "error", "message": injection},
+            }
+        ],
+    )
+    assert "<script>alert(1)</script>" not in html
+    assert "<html><body>x</body></html>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+
+    parser = _ReportParser()
+    parser.feed(html)
+    assert parser.tags.count("html") == 1
+    assert parser.tags.count("body") == 1
+    assert len(
+        [tag for tag in parser.tags if tag == "script"]
+    ) == 1
+    assert "alert(1)" not in "".join(parser.script_texts)
+    assert len(parser.articles) == 1
+    article = parser.articles[0]
+    assert article["id"] == "step-1"
+    assert set(article["attrs"]) == {
+        "class",
+        "id",
+        "data-status",
+        "data-assertion-failed",
+        "data-search",
+    }
+    assert "alert(1)" in article["attrs"]["data-search"]
+    assert "</div>" not in article["attrs"]["data-search"]
+
+
+def test_frame_read_report_keeps_article_dom_intact() -> None:
+    """多 frame 读取结果不应破坏 article 结构或泄漏到其他步骤。"""
+    srcdoc_top = (
+        "\n<html><body style=\"background:#fef3c7\">\n"
+        "  <h3 id=\"top-heading\">Top Frame</h3>\n"
+        f"  {'x' * 200}TOP-FRAME-TAIL\n"
+        "</body></html>"
+    )
+    srcdoc_left = (
+        "\n<html><body><h3 id=\"left-heading\">Left Frame</h3>\n"
+        f"  {'y' * 200}LEFT-FRAME-TAIL\n"
+        "</body></html>"
+    )
+    frame_message = _frame_message(srcdocs=[srcdoc_top, srcdoc_left])
+    html = render_html(
+        status={"task_id": "t", "status": "success", "goal": "Nested Frames"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "navigate", "url": "https://x.test"},
+                "result": {"status": "ok", "message": "成功"},
+            },
+            {
+                "index": 2,
+                "action": {
+                    "action": "read",
+                    "kind": "frame",
+                    "reason": "确认 frame 结构",
+                },
+                "result": {"status": "ok", "message": frame_message},
+            },
+            {
+                "index": 8,
+                "action": {"action": "reload"},
+                "result": {"status": "ok", "message": "成功"},
+            },
+            {
+                "index": 9,
+                "action": {
+                    "action": "read",
+                    "kind": "frame",
+                    "reason": "确认 frame 结构",
+                },
+                "result": {"status": "ok", "message": frame_message},
+            },
+        ],
+    )
+    assert "TOP-FRAME-TAIL" not in html
+    assert "LEFT-FRAME-TAIL" not in html
+    assert "srcdoc 共" in html
+
+    parser = _ReportParser()
+    parser.feed(html)
+    assert parser.tags.count("html") == 1
+    assert parser.tags.count("body") == 1
+    assert [article["id"] for article in parser.articles] == [
+        "step-1",
+        "step-2",
+        "step-8",
+        "step-9",
+    ]
+    for article in parser.articles:
+        assert article["attrs"].get("data-search") is not None
+    step1_text = "".join(parser.articles[0]["text"])
+    step2_text = "".join(parser.articles[1]["text"])
+    step9_text = "".join(parser.articles[3]["text"])
+    assert "frame-1" not in step1_text
+    assert "Top Frame" not in step1_text
+    assert "读取结果" not in step1_text
+    assert "读取结果" in step2_text
+    assert "frame-1" in step2_text
+    assert "读取结果" in step9_text
+    assert "frame-1" in step9_text
+
+
+def test_frame_srcdoc_is_summarized_in_report_only(tmp_path: Path) -> None:
+    """srcdoc 仅在报告展示层摘要，完整内容保留在 report.json 与 trace。"""
+    srcdoc = (
+        "\n<html><body style=\"margin:0;\">\n"
+        "  <h3 id=\"top-heading\">Top Frame</h3>\n"
+        f"  {'z' * 300}SRCDOC-FULL-TAIL\n"
+        "</body></html>"
+    )
+    status = {
+        "task_id": "t1",
+        "status": "success",
+        "goal": "验证 srcdoc 摘要",
+    }
+    steps = [
+        {
+            "index": 1,
+            "action": {"action": "read", "kind": "frame"},
+            "result": {
+                "status": "ok",
+                "message": _frame_message(srcdocs=[srcdoc]),
+            },
+        }
+    ]
+    model = build_report_model_from_data(status=status, steps=steps)
+    step = model.steps[0]
+    assert step.message == steps[0]["result"]["message"]
+    assert "SRCDOC-FULL-TAIL" in step.message
+    assert "SRCDOC-FULL-TAIL" not in step.display_message
+    assert f"srcdoc 共 {len(srcdoc)} 字符" in step.display_message
+    assert "SRCDOC-FULL-TAIL" not in step.message_preview
+    assert len(step.search_text) <= 501
+
+    (tmp_path / "status.json").write_text(
+        json.dumps(status, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (tmp_path / "trace.json").write_text(
+        json.dumps(steps, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    trace_before = (tmp_path / "trace.json").read_text(encoding="utf-8")
+    write_reports(tmp_path)
+    assert (
+        (tmp_path / "trace.json").read_text(encoding="utf-8")
+        == trace_before
+    )
+    report_json = json.loads(
+        (tmp_path / "report.json").read_text(encoding="utf-8")
+    )
+    assert "SRCDOC-FULL-TAIL" in report_json["steps"][0]["message"]
+    html = (tmp_path / "report.html").read_text(encoding="utf-8")
+    assert "SRCDOC-FULL-TAIL" not in html
+    assert "srcdoc 共" in html
+
+
+def test_non_frame_read_message_is_not_rewritten() -> None:
+    """普通 read 读取结果即使含 srcdoc 字段也不做 frame 摘要改写。"""
+    message = '读取结果：[{"srcdoc": "keep-me", "frame_index": 1}]'
+    model = build_report_model_from_data(
+        status={"task_id": "t", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "read", "kind": "text"},
+                "result": {"status": "ok", "message": message},
+            }
+        ],
+    )
+    assert model.steps[0].display_message == message
+
+
+def test_report_search_text_keeps_chinese_and_caps_length() -> None:
+    """搜索属性应保留中文与换行消息，并限制总长度。"""
+    long_message = "第一行\n第二行 " + "长文本" * 500
+    model = build_report_model_from_data(
+        status={"task_id": "t", "status": "success"},
+        steps=[
+            {
+                "index": 1,
+                "action": {"action": "click", "reason": "点击登录按钮"},
+                "target": {"role": "button", "name": "登录"},
+                "result": {"status": "ok", "message": long_message},
+            }
+        ],
+    )
+    step = model.steps[0]
+    assert step.search_text.startswith("1 click 点击")
+    assert "点击登录按钮" in step.search_text
+    assert len(step.search_text) == 501
+    html = render_html_report(report=model)
+    assert "第一行\n第二行" in html
+    assert "white-space: pre-wrap" in html
+    parser = _ReportParser()
+    parser.feed(html)
+    attrs = parser.articles[0]["attrs"]
+    assert len(attrs["data-search"]) == 501
+    assert "点击登录按钮" in attrs["data-search"]

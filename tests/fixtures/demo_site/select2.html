@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Select2 下拉</title>
+  <style>
+    .select2-container { position: relative; display: inline-block; width: 220px; }
+    .select2-selection {
+      display: block;
+      border: 1px solid #aaa;
+      padding: 4px 8px;
+      cursor: pointer;
+      min-height: 20px;
+    }
+    .select2-selection__rendered { display: block; }
+    .select2-dropdown {
+      position: absolute;
+      z-index: 20;
+      width: 220px;
+      background: #fff;
+      border: 1px solid #aaa;
+    }
+    .select2-search__field { width: 100%; box-sizing: border-box; }
+    .select2-results { list-style: none; margin: 0; padding: 0; }
+    .select2-results__option { padding: 4px 8px; cursor: pointer; }
+    .select2-results__message { padding: 4px 8px; color: #888; }
+    .custom-combo {
+      border: 1px solid #aaa;
+      padding: 4px;
+      width: 220px;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Select2 夹具</h1>
+  <label for="country-select">国家</label>
+  <select id="country-select" style="display: none" aria-label="国家">
+    <option value="">请选择</option>
+    <option value="cn">China</option>
+    <option value="jp">Japan</option>
+    <option value="fr">France</option>
+  </select>
+  <span class="select2-container select2-container--default"
+        id="select2-country-select-container">
+    <span class="selection">
+      <span class="select2-selection select2-selection--single"
+            id="country-combobox" role="combobox"
+            aria-haspopup="listbox" aria-expanded="false" tabindex="0">
+        <span class="select2-selection__rendered" id="country-rendered"
+              role="textbox" aria-readonly="true" title="请选择">请选择</span>
+        <span class="select2-selection__arrow" role="presentation">
+          <b role="presentation"></b>
+        </span>
+      </span>
+    </span>
+    <span class="dropdown-wrapper" aria-hidden="true"></span>
+  </span>
+  <p id="country-result">尚未选择</p>
+
+  <div id="combo-wrap" class="custom-combo" role="combobox"
+       aria-label="城市">
+    <input id="city-search" class="combo-input" type="text"
+           placeholder="搜索城市">
+  </div>
+  <p id="city-result">尚未输入</p>
+
+  <script>
+    (function () {
+      const container = document.getElementById(
+        'select2-country-select-container'
+      );
+      const selection = container.querySelector('.select2-selection');
+      const rendered = container.querySelector(
+        '.select2-selection__rendered'
+      );
+      const options = ['China', 'Japan', 'France'];
+      let dropdown = null;
+
+      function closeDropdown() {
+        if (dropdown) {
+          dropdown.remove();
+          dropdown = null;
+        }
+        selection.setAttribute('aria-expanded', 'false');
+      }
+
+      function renderOptions(filter) {
+        if (!dropdown) return;
+        const list = dropdown.querySelector('.select2-results');
+        list.innerHTML = '';
+        const query = String(filter || '').toLowerCase();
+        const filtered = options.filter(function (item) {
+          return item.toLowerCase().includes(query);
+        });
+        if (!filtered.length) {
+          const message = document.createElement('li');
+          message.className = 'select2-results__message';
+          message.textContent = 'No results found';
+          list.appendChild(message);
+          return;
+        }
+        filtered.forEach(function (name) {
+          const item = document.createElement('li');
+          item.className = 'select2-results__option';
+          item.setAttribute('role', 'option');
+          item.textContent = name;
+          item.addEventListener('mousedown', function (event) {
+            event.preventDefault();
+          });
+          item.addEventListener('click', function () {
+            selectOption(name);
+          });
+          list.appendChild(item);
+        });
+      }
+
+      function openDropdown() {
+        if (dropdown) return;
+        dropdown = document.createElement('span');
+        dropdown.className =
+          'select2-container select2-container--open';
+        dropdown.innerHTML =
+          '<span class="select2-dropdown">' +
+          '<input class="select2-search__field" type="search">' +
+          '<ul class="select2-results" role="listbox"></ul>' +
+          '</span>';
+        document.body.appendChild(dropdown);
+        const search = dropdown.querySelector(
+          '.select2-search__field'
+        );
+        search.addEventListener('input', function () {
+          renderOptions(search.value);
+        });
+        selection.setAttribute('aria-expanded', 'true');
+        renderOptions('');
+      }
+
+      function selectOption(name) {
+        rendered.textContent = name;
+        rendered.setAttribute('title', name);
+        const select = document.getElementById('country-select');
+        select.value = name === 'China' ? 'cn'
+          : name === 'Japan' ? 'jp' : 'fr';
+        document.getElementById('country-result').textContent =
+          '已选择：' + name;
+        window.__selectedCountry = name;
+        closeDropdown();
+      }
+
+      selection.addEventListener('click', function () {
+        if (dropdown) {
+          closeDropdown();
+        } else {
+          openDropdown();
+        }
+      });
+
+      const cityInput = document.getElementById('city-search');
+      cityInput.addEventListener('input', function () {
+        document.getElementById('city-result').textContent =
+          '输入：' + cityInput.value;
+        window.__cityValue = cityInput.value;
+      });
+    })();
+  </script>
+</body>
+</html>

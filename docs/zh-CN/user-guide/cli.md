@@ -38,7 +38,9 @@ artemis-web run "打开 https://example.com 并点击登录" --headed
 - `--takeover`：允许人工接管，并强制有头模式
 
 任务目标必须包含目标 URL。运行中 CLI 会打印进度；若任务进入
-`waiting_for_human`，请在浏览器中完成人工步骤后按回车继续。
+`waiting_for_human`，请在浏览器中完成人工步骤后按回车继续。收到
+`SIGTERM`/`SIGINT` 时任务会优雅中止：退出前保存当前状态、已执行步骤与
+`report.html`/`report.md`/`report.json`。
 
 ## status / resume / stop
 

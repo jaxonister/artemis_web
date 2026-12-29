@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>视口测试</title>
+  <style>
+    #mobile { display: none; }
+    @media (max-width: 500px) {
+      #desktop { display: none; }
+      #mobile { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <div id="desktop" role="button" aria-label="桌面内容">桌面内容</div>
+  <div id="mobile" role="button" aria-label="移动内容">移动内容</div>
+</body>
+</html>

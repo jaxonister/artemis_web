@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>上传选择器测试</title></head>
+<body>
+  <input id="file" type="file" multiple style="display:none" aria-label="隐藏文件">
+  <button id="trigger" type="button"
+          onclick="document.getElementById('file').click()">选择文件</button>
+  <label id="label" for="file">上传标签</label>
+  <button id="noop" type="button">无选择器</button>
+  <div id="picked"></div>
+  <script>
+    document.getElementById('file').addEventListener('change', function () {
+      const names = Array.from(this.files).map((item) => item.name);
+      document.getElementById('picked').textContent = names.join(',');
+      window.__picked = names;
+    });
+  </script>
+</body>
+</html>

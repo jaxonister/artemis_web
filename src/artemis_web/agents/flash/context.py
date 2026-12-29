@@ -32,4 +32,5 @@ def build_step_prompt(
         alerts=snapshot.alerts,
         vision_attached=vision_attached,
         task_memory_text=task_memory_text,
+        frames=snapshot.frames,
     )

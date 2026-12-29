@@ -6,6 +6,7 @@ from artemis_web.drivers.types import (
     ActionError,
     BBox,
     ElementDescriptor,
+    FrameDescriptor,
     PageSnapshot,
 )
 
@@ -14,6 +15,7 @@ __all__ = [
     "BBox",
     "BaseWebDriver",
     "ElementDescriptor",
+    "FrameDescriptor",
     "PageSnapshot",
     "PlaywrightDriver",
 ]
