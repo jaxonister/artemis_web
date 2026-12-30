@@ -58,21 +58,162 @@ described in natural language rather than fixed selectors:
 
 ## How It Works
 
-```text
-Natural-language task
-        │
-        ▼
-Playwright page snapshot (DOM / accessibility / alerts)
-        │
-        ▼
-Flash loop: observe → decide → execute → verify
-        │
-        ├── Task memory (filled fields, failed attempts, progress notes)
-        ├── Trace (steps, screenshots, element snapshots, actions)
-        └── Safety guards (timeout, no-progress, repeated action, anti-bot)
-        │
-        ▼
-Report / replay / pytest code generation
+### Principle Diagram
+
+```mermaid
+flowchart TB
+    subgraph ENTRY["Entry Points & Task Management"]
+        direction LR
+        CLI["CLI<br/>artemis-web run / inspect / replay"]
+        MCP["MCP Server<br/>IDE / Agent tool calls"]
+        API["Python API"]
+        CFG["Configuration<br/>.env / LLM_CHANNEL / timeouts / viewport / OCR<br/>custom JS / storage_state / anti-bot detection"]
+        REG["TaskRegistry<br/>task lifecycle / status persistence / signals & shutdown"]
+    end
+
+    subgraph CORE["FlashRunner Execution Loop"]
+        direction TB
+        OBS["Page Observation PageSnapshot<br/>URL / title / elements / alerts / tables / frames / screenshot"]
+        CTX["Build Context<br/>system prompt + goal + current snapshot + frame metadata<br/>+ component memory + execution memory + last result + optional vision"]
+        LLM["LLM Decision<br/>OpenAI-compatible Chat Completions<br/>openai / opencode_go channel / session header"]
+        PARSE["Action Parse & Validate<br/>Pydantic Schema / field normalization / batch actions<br/>parse error feedback / circuit breaker"]
+        DISPATCH["Dispatch & Execution Control<br/>single action / sequential batch / split failed batch<br/>duplicate action guard / failure scene snapshot"]
+        NEXT["Result Handling<br/>format success / failure / page alerts<br/>continue or trigger guards"]
+        LOOP["Main Loop Control<br/>max_steps / step timeout / task timeout<br/>no_progress / input_loop / anti-bot detection"]
+        OBS --> CTX --> LLM --> PARSE --> DISPATCH --> NEXT
+        NEXT --> LOOP
+        LOOP -->|continue| OBS
+    end
+
+    subgraph DRIVER["PlaywrightDriver Action Layer"]
+        direction TB
+        LOC["LocatorResolver<br/>test_id → role → label → placeholder → text → css → xpath<br/>disambiguation + snapshot identity check + coordinate fallback"]
+        ACT["Action Executor<br/>click / fill / type / choose / select / check / date / upload<br/>press_key / scroll / drag_xy / clipboard / storage / cookie / wait / read / assert etc."]
+        WAIT["Page Interaction & Wait<br/>scroll into view / input timeout retry / transient option retry<br/>overlay & cover handling / page-close fallback / feedback wait / dialogs / downloads / iframe"]
+        FEED["Live Feedback Collection<br/>page alerts / form validation / native dialogs<br/>page text / screenshot / failure scene screenshot & dom"]
+        PW["Playwright + Local Chromium<br/>pages / frames / contexts / storage_state / event listeners / video recording"]
+        WEB["Real Web Sites"]
+        LOC --> ACT --> WAIT --> PW --> WEB
+        PW --> FEED
+    end
+
+    subgraph PERCEPTION["Page Perception & Extraction"]
+        direction TB
+        JS["Injected Extraction<br/>extractor_js / custom_extractor.js<br/>custom JS first / builtin fallback / empty-result timeout retry"]
+        DOM["Elements & Semantics<br/>role / name / label / placeholder / value / checked / bbox<br/>scrollable container marker / overlay detection"]
+        FRAME["iframe / Tables / Alerts<br/>per-frame metadata & content / dialog / alerts / table text"]
+        OCR["Optional OCR / Screenshot Vision Fallback"]
+        JS --> DOM --> FRAME --> OCR
+    end
+
+    subgraph MEMORY["Memory System"]
+        direction TB
+        CMEM["Component Memory · TaskMemory<br/>field & control states: pending / verified / masked / not_persisted / cleared<br/>failed attempts / progress notes / duplicate-fill skip / secret masking"]
+        EMEM["Execution Memory · Transcript + Compaction<br/>StepRecord: action / result / target / screenshot / elements / assertions / alerts<br/>compaction: early summary + recent steps + key evidence"]
+        CMEM --> CTX
+        EMEM --> CTX
+    end
+
+    subgraph VERIFY["Finish Verification"]
+        direction TB
+        FC["FinishChecker<br/>independent LLM call: goal + compacted trace + final page / table / frame evidence"]
+        VERDICT{"Verdict"}
+        OK["Task succeeded: finish"]
+        REJECT["Reject with missing items<br/>finish_unverified after rejection limit"]
+        FAILC["Call timeout / exception: one retry<br/>finish_check_unavailable on repeated failure"]
+        FC --> VERDICT
+        VERDICT -->|pass| OK
+        VERDICT -->|insufficient evidence| REJECT
+        VERDICT -->|infrastructure failure| FAILC
+    end
+
+    subgraph OUTPUT["Persistence, Artifacts & Post-processing"]
+        direction TB
+        TRACE["Trace Persistence<br/>traces/task_id/: status / trace / steps / dom / screenshots / video / failure scene"]
+        REPORT["Reports<br/>HTML / Markdown / JSON"]
+        REPLAY["Trace Replay"]
+        CODEGEN["pytest Code Generation"]
+        HUMAN["Human Takeover<br/>CAPTCHA / SMS / QR scan"]
+    end
+
+    CLI --> REG
+    MCP --> REG
+    API --> REG
+    REG --> CORE
+    CFG --> CORE
+    CFG --> FC
+    OBS -->|request extraction| JS
+    FRAME -->|PageSnapshot| OBS
+    DISPATCH --> LOC
+    FEED -->|action result & page feedback| NEXT
+    NEXT -->|request_human| HUMAN
+    HUMAN -->|resume after manual step| OBS
+    PARSE -.->|finish success| FC
+    LOOP -->|task terminal state| REG
+    CMEM --> TRACE
+    EMEM --> TRACE
+    VERDICT --> REPORT
+    TRACE --> REPORT
+    TRACE --> REPLAY
+    TRACE --> CODEGEN
+```
+
+### Flowchart
+
+```mermaid
+flowchart TD
+    A["Receive natural-language task<br/>CLI / MCP / Python API"] --> B["TaskRegistry starts task<br/>load config, LLM channel, browser context, TaskMemory, Trace"]
+    B --> C["Observe page<br/>request PageSnapshot: DOM / accessibility / custom JS extraction<br/>elements + text + tables + alerts + iframes + scroll markers + screenshot"]
+    C --> D["Build prompt context<br/>goal + current snapshot + component memory TaskMemory + execution memory (compacted history) + last result + optional vision"]
+    D --> E["Call LLM for action JSON"]
+    E --> F{"Parse, Schema validation, field normalization passed?"}
+    F -->|No| F1["Return Chinese parse error<br/>record parse failure"]
+    F1 --> F2{"Parse failure circuit breaker reached?"}
+    F2 -->|Yes| FAIL1["Terminate: parse circuit open"]
+    F2 -->|No| C
+    F -->|Yes| G{"Action type"}
+
+    G -->|finish success| H["FinishChecker verification<br/>independent LLM reads goal + compacted trace + final page / table / frame evidence"]
+    H --> H1{"Verification call result"}
+    H1 -->|timeout or exception| H2["Retry once with dedicated timeout"]
+    H2 --> H3{"Retry succeeded?"}
+    H3 -->|Yes| H4{"Evidence sufficient?"}
+    H3 -->|No| HFAIL["Terminate: finish_check_unavailable<br/>record error step"]
+    H1 -->|normal response| H4
+    H4 -->|Yes| SUCCESS["Task succeeded: finish"]
+    H4 -->|No| H5["Return missing items & reason<br/>finish rejection count +1"]
+    H5 --> H6{"Rejection limit reached?"}
+    H6 -->|Yes| HFAIL2["Terminate: finish_unverified"]
+    H6 -->|No| C
+
+    G -->|finish failed| FAIL2["Task failed: record model summary and failure reason"]
+    G -->|request_human| HUMAN["Pause headed browser<br/>wait for manual CAPTCHA / SMS / QR step"]
+    HUMAN --> C
+
+    G -->|other action single / batch / click_sequence| ACT["Enter action execution"]
+    ACT --> ACT1["LocatorResolver locates target<br/>test_id / role / label / placeholder / text / css / xpath<br/>disambiguation + snapshot identity check + coordinate fallback"]
+    ACT1 --> ACT2["PlaywrightDriver executes action<br/>click / fill / type / choose / select / check / date / upload<br/>press_key / scroll / drag_xy / clipboard / storage / cookie / wait / read / assert etc.<br/>enter owning iframe / handle overlays / detect scrollable container before scroll"]
+    ACT2 --> ACT3{"Need feedback wait?"}
+    ACT3 -->|Yes| ACT4["Wait for navigation / network response / feedback<br/>collect alerts / form validation / native dialogs / downloads"]
+    ACT3 -->|No| ACT5["Collect action result<br/>screenshot / failure scene"]
+    ACT4 --> ACT5
+    ACT5 --> ACT6{"Execution result"}
+    ACT6 -->|a batch step failed| ACT7["Split into single steps and continue<br/>do not replay completed steps"]
+    ACT7 --> ACT6
+    ACT6 -->|single action failed| ACTFAIL["Record error result & failure scene<br/>return feedback to next step and increment failure count"]
+    ACTFAIL --> GUARD
+    ACT6 -->|success or recovered| REC["Update memory & Trace<br/>TaskMemory field states / failed attempts / progress<br/>Transcript StepRecord + history compaction"]
+    REC --> GUARD{"Safety guard check<br/>max_steps / step timeout / task timeout<br/>no_progress / repeated action / input_loop / anti-bot"}
+    GUARD -->|Normal| C
+    GUARD -->|Guard triggered| FAIL3["Terminate: step count / timeout / no progress / repeated action / anti-bot"]
+
+    FAIL1 --> DONE
+    HFAIL --> DONE
+    HFAIL2 --> DONE
+    FAIL2 --> DONE
+    FAIL3 --> DONE
+    SUCCESS --> DONE
+    DONE["Task terminal finalization<br/>write status / close browser and finalize video<br/>generate Trace, HTML/Markdown/JSON reports<br/>support replay / pytest code generation"]
 ```
 
 Key concepts:

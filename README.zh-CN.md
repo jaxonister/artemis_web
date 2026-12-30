@@ -52,21 +52,162 @@ ARTEMIS Web 面向“操作路径需要用自然语言描述”的浏览器自�
 
 ## 工作原理
 
-```text
-自然语言任务
-        │
-        ▼
-Playwright 页面快照（DOM / 可访问性 / 页面提示）
-        │
-        ▼
-Flash 循环：观察 → 决策 → 执行 → 校验
-        │
-        ├── 任务记忆（已填字段、失败尝试、进度笔记）
-        ├── Trace（步骤、截图、元素快照、动作）
-        └── 安全保护（超时、无进展、重复动作、反爬识别）
-        │
-        ▼
-报告 / 回放 / pytest 代码生成
+### 原理图
+
+```mermaid
+flowchart TB
+    subgraph ENTRY["入口与任务管理"]
+        direction LR
+        CLI["CLI<br/>artemis-web run / inspect / replay"]
+        MCP["MCP Server<br/>IDE / Agent 工具调用"]
+        API["Python API"]
+        CFG["配置<br/>.env / LLM_CHANNEL / 超时 / 视口 / OCR<br/>自定义 JS / storage_state / 反爬检测"]
+        REG["TaskRegistry<br/>任务生命周期 / 状态落盘 / 信号与收尾"]
+    end
+
+    subgraph CORE["FlashRunner 执行循环"]
+        direction TB
+        OBS["页面观察 PageSnapshot<br/>URL / 标题 / 元素 / 提示 / 表格 / frame / 截图"]
+        CTX["上下文组装<br/>系统提示 + 目标 + 当前快照 + frame 元数据<br/>+ 组件记忆 + 执行记忆 + 上一步结果 + 可选视觉"]
+        LLM["LLM 决策<br/>OpenAI 兼容 Chat Completions<br/>openai / opencode_go 渠道 / 会话 header"]
+        PARSE["动作解析与校验<br/>Pydantic Schema / 字段归一化 / 批量动作<br/>解析失败反馈 / 连续失败熔断"]
+        DISPATCH["动作分发与执行控制<br/>单动作 / batch 顺序执行 / 失败拆单<br/>重复动作保护 / 失败现场快照"]
+        NEXT["结果处理<br/>格式化成功 / 失败 / 页面警告<br/>进入下一步或触发保护"]
+        LOOP["主循环控制<br/>max_steps / 单步超时 / 任务超时<br/>no_progress / input_loop / 反爬检测"]
+        OBS --> CTX --> LLM --> PARSE --> DISPATCH --> NEXT
+        NEXT --> LOOP
+        LOOP -->|继续| OBS
+    end
+
+    subgraph DRIVER["PlaywrightDriver 动作执行层"]
+        direction TB
+        LOC["LocatorResolver 定位<br/>test_id → role → label → placeholder → text → css → xpath<br/>多命中消歧 + 快照身份校验 + 坐标兜底"]
+        ACT["动作执行器<br/>click / fill / type / choose / select / check / date / upload<br/>press_key / scroll / drag_xy / clipboard / storage / cookie / wait / read / assert 等"]
+        WAIT["页面交互与等待<br/>元素滚入视口 / 输入超时重试 / 瞬时浮层选项重试<br/>弹层与遮挡处理 / 页面关闭回退 / 反馈等待 / 对话框 / 下载 / iframe"]
+        FEED["实时反馈采集<br/>页面提示 alerts / 表单校验 / 原生对话框<br/>页面文本 / 截图 / 失败现场 screenshot & dom"]
+        PW["Playwright + 本机 Chromium<br/>页面 / frame / 上下文 / storage_state / 事件监听 / 视频录制"]
+        WEB["真实 Web 站点"]
+        LOC --> ACT --> WAIT --> PW --> WEB
+        PW --> FEED
+    end
+
+    subgraph PERCEPTION["页面感知与提取"]
+        direction TB
+        JS["注入提取<br/>extractor_js / custom_extractor.js<br/>自定义 JS 优先 / 兜底内置提取 / 空结果超时重试"]
+        DOM["元素与语义<br/>role / name / label / placeholder / value / checked / bbox<br/>可滚动容器标记 / 弹层识别"]
+        FRAME["iframe / 表格 / 提示<br/>逐 frame 元数据与内容 / dialog / alerts / 表格文本"]
+        OCR["可选 OCR / 截图视觉兜底"]
+        JS --> DOM --> FRAME --> OCR
+    end
+
+    subgraph MEMORY["记忆系统"]
+        direction TB
+        CMEM["组件记忆 · TaskMemory<br/>字段与控件状态：pending / verified / masked / not_persisted / cleared<br/>失败尝试 / 进度笔记 / 重复填写跳过 / 敏感值掩码"]
+        EMEM["执行记忆 · Transcript + 历史压缩<br/>StepRecord：动作 / 结果 / 目标 / 截图 / 元素 / 断言 / 提示<br/>compaction：早期摘要 + 近期步骤 + 关键证据"]
+        CMEM --> CTX
+        EMEM --> CTX
+    end
+
+    subgraph VERIFY["完成校验"]
+        direction TB
+        FC["FinishChecker<br/>独立 LLM 调用：目标 + 压缩轨迹 + 最终页面 / 表格 / frame 证据"]
+        VERDICT{"校验结论"}
+        OK["任务成功 finish"]
+        REJECT["驳回并返回缺失项<br/>超过驳回上限 finish_unverified"]
+        FAILC["调用超时 / 异常：重试一次<br/>连续失败 finish_check_unavailable"]
+        FC --> VERDICT
+        VERDICT -->|通过| OK
+        VERDICT -->|证据不足| REJECT
+        VERDICT -->|基础设施失败| FAILC
+    end
+
+    subgraph OUTPUT["持久化、产物与后处理"]
+        direction TB
+        TRACE["Trace 持久化<br/>traces/任务ID/：status / trace / steps / dom / screenshots / 视频 / 失败现场"]
+        REPORT["报告<br/>HTML / Markdown / JSON"]
+        REPLAY["Trace 回放"]
+        CODEGEN["pytest 代码生成"]
+        HUMAN["人工接管<br/>验证码 / 短信 / 扫码"]
+    end
+
+    CLI --> REG
+    MCP --> REG
+    API --> REG
+    REG --> CORE
+    CFG --> CORE
+    CFG --> FC
+    OBS -->|请求提取| JS
+    FRAME -->|PageSnapshot| OBS
+    DISPATCH --> LOC
+    FEED -->|动作结果与页面反馈| NEXT
+    NEXT -->|request_human| HUMAN
+    HUMAN -->|人工完成后续跑| OBS
+    PARSE -.->|finish success| FC
+    LOOP -->|任务终态| REG
+    CMEM --> TRACE
+    EMEM --> TRACE
+    VERDICT --> REPORT
+    TRACE --> REPORT
+    TRACE --> REPLAY
+    TRACE --> CODEGEN
+```
+
+### 流程图
+
+```mermaid
+flowchart TD
+    A["接收自然语言任务<br/>CLI / MCP / Python API"] --> B["TaskRegistry 启动任务<br/>加载配置、LLM 渠道、浏览器上下文、TaskMemory、Trace"]
+    B --> C["页面观察<br/>请求 PageSnapshot：DOM / 可访问性 / 自定义 JS 提取<br/>元素 + 文本 + 表格 + 提示 + iframe + 可滚动标记 + 截图"]
+    C --> D["组装提示上下文<br/>目标 + 当前快照 + 组件记忆 TaskMemory + 执行记忆（压缩历史）+ 上一步结果 + 可选视觉"]
+    D --> E["调用 LLM 返回动作 JSON"]
+    E --> F{"解析、Schema 校验、字段归一化通过？"}
+    F -->|否| F1["返回中文解析错误<br/>记录解析失败"]
+    F1 --> F2{"连续解析失败达到熔断？"}
+    F2 -->|是| FAIL1["终止任务：解析熔断"]
+    F2 -->|否| C
+    F -->|是| G{"动作类型"}
+
+    G -->|finish success| H["FinishChecker 完成校验<br/>独立 LLM 读取目标 + 压缩轨迹 + 最终页面 / 表格 / frame 证据"]
+    H --> H1{"校验调用结果"}
+    H1 -->|超时或异常| H2["按独立超时重试一次"]
+    H2 --> H3{"重试成功？"}
+    H3 -->|是| H4{"证据充分？"}
+    H3 -->|否| HFAIL["终止：finish_check_unavailable<br/>记录错误步骤"]
+    H1 -->|正常返回| H4
+    H4 -->|是| SUCCESS["任务成功 finish"]
+    H4 -->|否| H5["返回缺失项与原因<br/>finish 驳回计数 +1"]
+    H5 --> H6{"达到驳回上限？"}
+    H6 -->|是| HFAIL2["终止：finish_unverified"]
+    H6 -->|否| C
+
+    G -->|finish failed| FAIL2["任务失败：记录模型 summary 与失败原因"]
+    G -->|request_human| HUMAN["暂停有头浏览器<br/>等待人工处理验证码 / 短信 / 扫码"]
+    HUMAN --> C
+
+    G -->|其他动作 single / batch / click_sequence| ACT["进入动作执行"]
+    ACT --> ACT1["LocatorResolver 定位目标<br/>test_id / role / label / placeholder / text / css / xpath<br/>多命中消歧 + 快照身份校验 + 必要时坐标兜底"]
+    ACT1 --> ACT2["PlaywrightDriver 执行具体动作<br/>click / fill / type / choose / select / check / date / upload<br/>press_key / scroll / drag_xy / clipboard / storage / cookie / wait / read / assert 等<br/>进入所属 iframe / 处理弹层 / scroll 前探测可滚动容器"]
+    ACT2 --> ACT3{"是否需要反馈等待？"}
+    ACT3 -->|是| ACT4["等待页面跳转 / 网络响应 / 反馈提示<br/>采集 alerts / 表单校验 / 原生对话框 / 下载"]
+    ACT3 -->|否| ACT5["采集动作结果<br/>截图 / 失败现场"]
+    ACT4 --> ACT5
+    ACT5 --> ACT6{"执行结果"}
+    ACT6 -->|batch 中某步失败| ACT7["拆分为单步继续执行<br/>已完成部分不重放"]
+    ACT7 --> ACT6
+    ACT6 -->|单动作失败| ACTFAIL["记录错误结果与失败现场<br/>返回反馈给下一步并累计失败计数"]
+    ACTFAIL --> GUARD
+    ACT6 -->|成功或已恢复| REC["更新记忆与 Trace<br/>TaskMemory 字段状态 / 失败尝试 / 进度<br/>Transcript StepRecord + 历史压缩"]
+    REC --> GUARD{"安全保护检查<br/>max_steps / 单步超时 / 任务超时<br/>no_progress / 重复动作 / input_loop / 反爬"}
+    GUARD -->|正常| C
+    GUARD -->|触发保护| FAIL3["终止任务：步数 / 超时 / 无进展 / 重复动作 / 反爬"]
+
+    FAIL1 --> DONE
+    HFAIL --> DONE
+    HFAIL2 --> DONE
+    FAIL2 --> DONE
+    FAIL3 --> DONE
+    SUCCESS --> DONE
+    DONE["任务终态收尾<br/>写入 status / 关闭浏览器并收尾录屏<br/>生成 Trace、HTML/Markdown/JSON 报告<br/>支持回放 / pytest 代码生成"]
 ```
 
 核心概念：
