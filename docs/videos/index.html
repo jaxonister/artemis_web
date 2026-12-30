@@ -1,454 +1,1715 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="no-js">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Artemis Web 业务验证录屏</title>
+  <title>业务验证录屏 · Artemis Web</title>
   <meta name="description" content="Artemis Web 对 17 个真实公开站点的自然语言业务验证录屏（14 条基础任务 + 3 条 50+ 步复杂流程）。">
   <style>
     :root {
       color-scheme: light;
-      --bg: #f6f7f9;
-      --surface: #ffffff;
-      --border: #e2e5ea;
-      --text: #1c2430;
-      --muted: #5a6575;
-      --accent: #1f6feb;
-      --accent-soft: #eaf2ff;
-      --pass-bg: #e7f6ec;
-      --pass-text: #1a6b3c;
-      --xfail-bg: #fff4e0;
-      --xfail-text: #8a5300;
-      --radius: 12px;
-      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 16px rgba(16, 24, 40, 0.05);
+      --paper: #eef1ec;
+      --ink: #16211d;
+      --muted: #5c6962;
+      --line: #cfd7d0;
+      --accent: #176b4d;
+      --amber: #9a5b13;
+      --screen: #0c1512;
+      --ink-wash: rgba(22, 33, 29, 0.05);
+      --accent-wash: rgba(23, 107, 77, 0.075);
+      --amber-wash: rgba(154, 91, 19, 0.08);
+      --serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", Georgia, serif;
+      --sans: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     }
 
-    * { box-sizing: border-box; }
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
 
-    html { scroll-behavior: smooth; }
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
 
     body {
       margin: 0;
-      padding: 0 16px 56px;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-        "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-      line-height: 1.6;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.62;
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
 
-    .wrap {
-      max-width: 960px;
+    [hidden] {
+      display: none !important;
+    }
+
+    img,
+    video {
+      max-width: 100%;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    button {
+      font: inherit;
+    }
+
+    ::selection {
+      background: rgba(23, 107, 77, 0.2);
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .skip-link {
+      position: fixed;
+      top: -64px;
+      left: 16px;
+      z-index: 30;
+      padding: 10px 14px;
+      background: var(--ink);
+      color: var(--paper);
+      font-size: 0.88rem;
+      text-decoration: none;
+      transition: top 0.15s ease;
+    }
+
+    .skip-link:focus {
+      top: 12px;
+    }
+
+    .page {
+      width: min(100%, 1320px);
       margin: 0 auto;
+      padding: 0 32px 28px;
     }
 
-    header {
-      padding: 40px 0 24px;
+    /* 刊头 */
+    .masthead {
+      padding-top: 20px;
+      border-bottom: 3px double var(--ink);
     }
 
-    h1 {
-      margin: 0 0 12px;
-      font-size: clamp(1.5rem, 4vw, 2.1rem);
-      line-height: 1.25;
-      letter-spacing: -0.01em;
-    }
-
-    .lead {
-      margin: 0 0 16px;
-      color: var(--muted);
-      max-width: 68ch;
-    }
-
-    .meta-links {
+    .masthead-top {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 16px;
-      font-size: 0.95rem;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.86rem;
     }
 
-    .meta-links a {
-      color: var(--accent);
-      text-decoration: none;
-      overflow-wrap: anywhere;
-    }
-
-    .meta-links a:hover { text-decoration: underline; }
-
-    nav.toc {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px 20px;
-      margin: 0 0 28px;
-      box-shadow: var(--shadow);
-    }
-
-    nav.toc h2 {
-      margin: 0 0 10px;
-      font-size: 1rem;
-    }
-
-    nav.toc ol {
+    .wordmark {
       margin: 0;
-      padding: 0;
-      list-style: none;
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      font-family: var(--serif);
+      font-size: 1.02rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .wordmark span {
+      margin-left: 10px;
+      font-family: var(--sans);
+      font-size: 0.82rem;
+      font-weight: 400;
+      letter-spacing: 0;
+      color: var(--muted);
+    }
+
+    .top-links {
+      display: flex;
+      flex-wrap: wrap;
       gap: 4px 20px;
     }
 
-    nav.toc a {
-      display: block;
-      padding: 3px 0;
-      color: var(--text);
+    .top-links a {
+      color: var(--ink);
       text-decoration: none;
-      font-size: 0.92rem;
+      padding-bottom: 2px;
+      border-bottom: 1px solid transparent;
+      transition: color 0.15s ease, border-color 0.15s ease;
     }
 
-    nav.toc a:hover { color: var(--accent); }
+    .top-links a:hover {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
 
-    .group-title {
-      margin: 32px 0 14px;
-      font-size: 1.15rem;
+    .masthead-main {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      padding: 28px 0 18px;
+    }
+
+    .masthead h1 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: clamp(3rem, 6.8vw, 6rem);
+      font-weight: 600;
+      line-height: 0.98;
+      letter-spacing: -0.035em;
+    }
+
+    .archive-mark {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      margin: 0 0 6px;
+      font-family: var(--serif);
+      font-size: 0.95rem;
+      line-height: 1.4;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .archive-mark .archive-range {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+    }
+
+    .masthead-foot {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 18px 48px;
+      align-items: end;
+      padding-bottom: 22px;
+    }
+
+    .lead {
+      max-width: 64ch;
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+      line-height: 1.72;
+    }
+
+    .masthead-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 7px;
+      text-align: right;
+    }
+
+    .stats {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: baseline;
+      gap: 3px 7px;
+      margin: 0;
+      color: var(--ink);
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+
+    .stat-num {
+      font-family: var(--mono);
+      font-size: 0.84em;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-sep {
+      color: var(--muted);
+    }
+
+    .stat-slash {
+      color: var(--muted);
+    }
+
+    .stat-pass {
+      color: var(--accent);
+    }
+
+    .stat-xfail {
+      color: var(--amber);
+    }
+
+    .pages-link {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.76rem;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+
+    .pages-link a {
+      color: var(--muted);
+      text-decoration: none;
+      border-bottom: 1px solid var(--line);
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .pages-link a:hover {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+
+    /* 主区：左舞台 / 右目录 */
+    .screening-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      align-items: stretch;
+      padding-top: 28px;
+    }
+
+    .stage-column {
+      min-width: 0;
+      padding-right: 44px;
+    }
+
+    .stage {
+      min-width: 0;
+    }
+
+    .screen {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      background: var(--screen);
+      border: 1px solid var(--ink);
+    }
+
+    .screen video {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: var(--screen);
+      object-fit: contain;
+    }
+
+    .stage-body {
+      padding-top: 16px;
+    }
+
+    .stage-topline {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 11px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .stage-number {
+      font-family: var(--mono);
+      font-size: 1.65rem;
+      font-weight: 500;
+      line-height: 1;
+      letter-spacing: -0.05em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-total {
+      margin-right: auto;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      letter-spacing: 0.02em;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 9px;
+      border: 1px solid currentColor;
+      background: var(--accent-wash);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .status-badge[data-status="xfail"] {
+      color: var(--amber);
+      background: var(--amber-wash);
+    }
+
+    .status-badge .star {
+      color: var(--amber);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .stage-site {
+      margin: 15px 0 2px;
+      font-family: var(--serif);
+      font-size: clamp(1.55rem, 2.5vw, 2.15rem);
+      font-weight: 600;
+      line-height: 1.15;
+      letter-spacing: -0.015em;
+      overflow-wrap: anywhere;
+    }
+
+    .stage-title {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+      line-height: 1.5;
+    }
+
+    .stage-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px 8px;
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+
+    .stage-meta .meta-sep {
+      color: var(--line);
+    }
+
+    .stage-meta .meta-steps {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stage-desc {
+      max-width: 64ch;
+      margin: 13px 0 0;
+      font-size: 0.94rem;
+      line-height: 1.78;
+      overflow-wrap: anywhere;
+    }
+
+    .stage-desc code,
+    .stage-note code,
+    .notes code,
+    .tracklist-hint code,
+    .task-hint code,
+    .noscript-fallback code {
+      padding: 0.12em 0.34em;
+      border-radius: 2px;
+      background: rgba(22, 33, 29, 0.065);
+      font-family: var(--mono);
+      font-size: 0.86em;
+      overflow-wrap: anywhere;
+    }
+
+    .stage-note {
+      margin: 12px 0 0;
+      padding: 10px 12px;
+      border-left: 2px solid var(--amber);
+      background: var(--amber-wash);
+      color: #5f3b10;
+      font-size: 0.83rem;
+      line-height: 1.68;
+      overflow-wrap: anywhere;
+    }
+
+    .note-mark {
+      margin-right: 5px;
+      color: var(--amber);
+      font-family: var(--mono);
+      font-size: 0.9em;
+      font-weight: 600;
+    }
+
+    /* 任务内容 */
+    .task-panel {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+
+    .task-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 4px 14px;
+      margin-bottom: 8px;
+    }
+
+    .task-heading {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 1.08rem;
+      font-weight: 600;
+      line-height: 1.35;
+      letter-spacing: -0.01em;
+    }
+
+    .task-source {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      line-height: 1.5;
+      letter-spacing: 0.01em;
+      overflow-wrap: anywhere;
+    }
+
+    .task-text {
+      max-height: 360px;
+      margin: 0;
+      padding: 12px 14px;
+      overflow: auto;
+      overscroll-behavior: contain;
+      border: 1px solid var(--line);
+      border-left: 2px solid var(--accent);
+      background: rgba(255, 255, 255, 0.42);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 0.86rem;
+      line-height: 1.8;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      tab-size: 2;
+    }
+
+    .task-text:focus-visible {
+      outline-offset: -2px;
+      border-color: var(--accent);
+    }
+
+    .task-hint {
+      margin: 8px 0 0;
+      color: var(--muted);
+      font-size: 0.74rem;
+      line-height: 1.6;
+      overflow-wrap: anywhere;
+    }
+
+    .stage-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+
+    .nav-btn {
+      appearance: none;
+      padding: 8px 14px;
+      border: 1px solid var(--ink);
+      border-radius: 0;
+      background: transparent;
+      color: var(--ink);
+      font-size: 0.84rem;
+      line-height: 1.3;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .nav-btn:hover:not(:disabled) {
+      background: var(--ink);
+      color: var(--paper);
+    }
+
+    .nav-btn:disabled {
+      border-color: var(--muted);
+      opacity: 0.32;
+      cursor: not-allowed;
+    }
+
+    /* 放映目录 */
+    .track-column {
+      min-width: 0;
+      padding-left: 44px;
+      border-left: 1px solid var(--line);
+    }
+
+    .tracklist-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 11px;
+      border-bottom: 1px solid var(--ink);
+    }
+
+    .tracklist-head h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 1.45rem;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: -0.015em;
+    }
+
+    .tracklist-count {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .track-group {
+      margin-top: 20px;
+    }
+
+    .track-group:first-of-type {
+      margin-top: 14px;
+    }
+
+    .track-group-title {
+      margin: 0 0 4px;
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+      line-height: 1.5;
+      letter-spacing: 0.01em;
+    }
+
+    .track-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .track-item {
+      border-bottom: 1px solid var(--line);
+    }
+
+    .track {
+      display: grid;
+      grid-template-columns: 2.1rem minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 8px 10px 10px;
+      border-left: 2px solid transparent;
+      color: var(--ink);
+      text-decoration: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .track:hover {
+      background: var(--ink-wash);
+    }
+
+    .track:focus-visible {
+      outline-offset: -2px;
+      background: var(--ink-wash);
+    }
+
+    .track[aria-current="true"] {
+      border-left-color: var(--accent);
+      background: var(--accent-wash);
+      box-shadow: inset 0 0 0 1px rgba(23, 107, 77, 0.14);
+    }
+
+    .track-index {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      line-height: 1.4;
+      letter-spacing: 0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .track[aria-current="true"] .track-index {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .track-name {
+      min-width: 0;
+      font-size: 0.89rem;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+
+    .track[aria-current="true"] .track-name {
+      font-weight: 600;
+    }
+
+    .track-result {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 5px;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+
+    .track-result[data-status="xfail"] {
+      color: var(--amber);
+    }
+
+    .track-result .dot {
+      width: 6px;
+      height: 6px;
+      flex: none;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .track-result .star {
+      color: var(--amber);
+    }
+
+    .tracklist-hint {
+      margin: 14px 0 0;
+      color: var(--muted);
+      font-size: 0.76rem;
+      line-height: 1.65;
+    }
+
+    /* 无脚本回退 */
+    .noscript-fallback {
+      margin: 28px 0 0;
+      padding: 20px 22px;
+      border: 1px solid var(--ink);
+      background: rgba(255, 255, 255, 0.32);
+    }
+
+    .noscript-fallback h2 {
+      margin: 0 0 8px;
+      font-family: var(--serif);
+      font-size: 1.35rem;
+      font-weight: 600;
+    }
+
+    .noscript-fallback > p {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 0.86rem;
+      line-height: 1.7;
+    }
+
+    .noscript-fallback ol {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--line);
+    }
+
+    .noscript-fallback li {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 4px 16px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 0.85rem;
+      line-height: 1.5;
+    }
+
+    .noscript-fallback a {
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 0.73rem;
+      overflow-wrap: anywhere;
+    }
+
+    .no-js .screening-layout {
+      display: none;
+    }
+
+    /* 底部说明与页脚 */
+    .notes {
+      display: grid;
+      grid-template-columns: 150px minmax(0, 1fr);
+      gap: 14px 36px;
+      margin-top: 48px;
+      padding-top: 18px;
+      border-top: 3px double var(--ink);
+    }
+
+    .notes h2 {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 1.3rem;
+      font-weight: 600;
       line-height: 1.35;
     }
 
-    .group-note {
-      margin: -6px 0 16px;
-      color: var(--muted);
-      font-size: 0.92rem;
-    }
-
-    .cards {
+    .notes-body {
       display: grid;
-      gap: 20px;
+      gap: 10px;
     }
 
-    article.card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px;
-      box-shadow: var(--shadow);
-      scroll-margin-top: 16px;
+    .notes p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.84rem;
+      line-height: 1.75;
+      overflow-wrap: anywhere;
     }
 
-    .card-head {
+    .notes .note-mark {
+      margin-right: 6px;
+    }
+
+    .site-footer {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 10px;
-      margin-bottom: 6px;
-    }
-
-    .card h3 {
-      margin: 0;
-      font-size: 1.05rem;
-      line-height: 1.4;
-      overflow-wrap: anywhere;
-    }
-
-
-    .card-meta {
-      margin: 0 0 8px;
-      color: var(--muted);
-      font-size: 0.85rem;
-    }
-
-    .desc {
-      margin: 0 0 14px;
-      font-size: 0.95rem;
-      overflow-wrap: anywhere;
-    }
-
-    video {
-      display: block;
-      width: 100%;
-      height: auto;
-      aspect-ratio: 16 / 10;
-      background: #0d1117;
-      border-radius: 8px;
-    }
-
-    .anchor-link {
-      margin: 8px 0 0;
-      font-size: 0.82rem;
-      color: var(--muted);
-    }
-
-    .anchor-link a { color: var(--muted); text-decoration: none; }
-    .anchor-link a:hover { color: var(--accent); text-decoration: underline; }
-
-    .footnotes {
+      justify-content: space-between;
+      gap: 8px 32px;
       margin-top: 32px;
-      padding: 16px 20px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      font-size: 0.92rem;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
       color: var(--muted);
+      font-size: 0.78rem;
+      line-height: 1.65;
     }
 
-    .footnotes p { margin: 0; }
-
-    footer {
-      margin-top: 36px;
-      padding-top: 18px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.88rem;
+    .site-footer p {
+      margin: 0;
+      overflow-wrap: anywhere;
     }
 
-    footer a { color: var(--accent); text-decoration: none; }
-    footer a:hover { text-decoration: underline; }
+    .site-footer a {
+      color: var(--ink);
+      text-decoration: none;
+      border-bottom: 1px solid var(--line);
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
 
-    @media (max-width: 520px) {
-      header { padding-top: 28px; }
-      article.card { padding: 14px; }
-      nav.toc { padding: 14px 16px; }
+    .site-footer a:hover {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+
+    .site-footer code {
+      font-family: var(--mono);
+      font-size: 0.92em;
+    }
+
+    @media (max-width: 1080px) {
+      .masthead-foot {
+        grid-template-columns: 1fr;
+        gap: 14px;
+      }
+
+      .masthead-meta {
+        align-items: flex-start;
+        text-align: left;
+      }
+
+      .stats {
+        justify-content: flex-start;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .page {
+        padding-inline: 24px;
+      }
+
+      .masthead-main {
+        padding: 24px 0 16px;
+      }
+
+      .screening-layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 36px;
+        padding-top: 24px;
+      }
+
+      .stage-column {
+        padding-right: 0;
+      }
+
+      .track-column {
+        padding: 22px 0 0;
+        border-top: 1px solid var(--line);
+        border-left: 0;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .page {
+        padding: 0 16px 24px;
+      }
+
+      .masthead {
+        padding-top: 12px;
+      }
+
+      .masthead-top {
+        padding-bottom: 12px;
+        gap: 6px 14px;
+        font-size: 0.82rem;
+      }
+
+      .wordmark span {
+        display: none;
+      }
+
+      .top-links {
+        gap: 4px 16px;
+      }
+
+      .masthead-main {
+        padding: 20px 0 12px;
+      }
+
+      .masthead h1 {
+        font-size: clamp(2.65rem, 13vw, 4rem);
+      }
+
+      .archive-mark {
+        display: none;
+      }
+
+      .masthead-foot {
+        gap: 10px;
+        padding-bottom: 16px;
+      }
+
+      .lead {
+        font-size: 0.9rem;
+        line-height: 1.68;
+      }
+
+      .stats {
+        gap: 2px 6px;
+        font-size: 0.75rem;
+      }
+
+      .pages-link {
+        font-size: 0.72rem;
+      }
+
+      .screening-layout {
+        gap: 28px;
+        padding-top: 20px;
+      }
+
+      .stage-body {
+        padding-top: 13px;
+      }
+
+      .stage-topline {
+        padding-bottom: 9px;
+      }
+
+      .stage-number {
+        font-size: 1.45rem;
+      }
+
+      .stage-site {
+        margin-top: 12px;
+        font-size: clamp(1.4rem, 6.6vw, 1.9rem);
+      }
+
+      .stage-desc {
+        font-size: 0.92rem;
+        line-height: 1.72;
+      }
+
+      .task-panel {
+        margin-top: 14px;
+        padding-top: 12px;
+      }
+
+      .task-heading {
+        font-size: 1rem;
+      }
+
+      .task-source {
+        font-size: 0.66rem;
+      }
+
+      .task-text {
+        max-height: 320px;
+        padding: 10px 12px;
+        font-size: 0.84rem;
+        line-height: 1.74;
+      }
+
+      .stage-nav {
+        margin-top: 14px;
+        padding-top: 12px;
+      }
+
+      .nav-btn {
+        padding: 8px 12px;
+      }
+
+      .track-column {
+        padding-top: 18px;
+      }
+
+      .tracklist-head h2 {
+        font-size: 1.3rem;
+      }
+
+      .track {
+        grid-template-columns: 1.85rem minmax(0, 1fr) auto;
+        gap: 8px;
+        padding: 11px 6px 11px 8px;
+      }
+
+      .track-name {
+        font-size: 0.87rem;
+      }
+
+      .notes {
+        grid-template-columns: 1fr;
+        gap: 8px;
+        margin-top: 34px;
+        padding-top: 16px;
+      }
+
+      .noscript-fallback {
+        padding: 16px;
+      }
+
+      .site-footer {
+        flex-direction: column;
+        margin-top: 24px;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
     }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <h1>Artemis Web 业务验证录屏</h1>
-      <p class="lead">
-        Artemis Web 针对真实公开站点的自然语言业务验证录屏，共 17 条：
-        14 条基础业务任务（含 1 条如实标记的 XFAIL），以及 3 条 50+ 步复杂业务流程任务。
-        全部视频均通过浏览器原生播放器在线播放，点击即可播放并支持全屏。
-      </p>
-      <div class="meta-links">
-        <a href="https://jaxonister.github.io/artemis_web/videos/">GitHub Pages 地址：jaxonister.github.io/artemis_web/videos/</a>
-        <a href="https://github.com/jaxonister/artemis_web">返回仓库：github.com/jaxonister/artemis_web</a>
-        <a href="https://jaxonister.github.io/artemis_web/">文档首页</a>
+  <a class="skip-link" href="#main">跳到当前录制</a>
+
+  <div class="page">
+    <header class="masthead">
+      <div class="masthead-top">
+        <p class="wordmark">Artemis Web <span>自动化验证档案</span></p>
+        <nav class="top-links" aria-label="相关链接">
+          <a href="https://github.com/jaxonister/artemis_web">返回仓库</a>
+          <a href="https://jaxonister.github.io/artemis_web/">文档首页</a>
+        </nav>
+      </div>
+
+      <div class="masthead-main">
+        <h1>业务验证录屏</h1>
+        <p class="archive-mark" aria-hidden="true">
+          <span>录屏档案</span>
+          <span class="archive-range">01 — 17</span>
+        </p>
+      </div>
+
+      <div class="masthead-foot">
+        <p class="lead">
+          Artemis Web 针对真实公开站点的自然语言业务验证录屏，共 17 条：
+          14 条基础业务任务（含 1 条如实标记的 XFAIL），以及 3 条 50+ 步复杂业务流程任务。
+          全部视频均通过浏览器原生播放器在线播放，点击即可播放并支持全屏。
+        </p>
+        <div class="masthead-meta">
+          <p class="stats" aria-label="录屏统计">
+            <span><span class="stat-num">17</span> 条录屏</span>
+            <span class="stat-sep" aria-hidden="true">·</span>
+            <span><span class="stat-num">14</span> 条基础</span>
+            <span class="stat-sep" aria-hidden="true">·</span>
+            <span><span class="stat-num">3</span> 条复杂 50+ 步</span>
+            <span class="stat-sep" aria-hidden="true">·</span>
+            <span><span class="stat-num stat-pass">16</span> PASSED <span class="stat-slash">/</span> <span class="stat-num stat-xfail">1</span> XFAIL</span>
+          </p>
+          <p class="pages-link">
+            GitHub Pages：<a href="https://jaxonister.github.io/artemis_web/videos/">jaxonister.github.io/artemis_web/videos/</a>
+          </p>
+        </div>
       </div>
     </header>
 
-    <nav class="toc" aria-label="视频目录">
-      <h2>目录</h2>
-      <ol>
-        <li><a href="#video-01">01. Advantage Online Shopping</a></li>
-        <li><a href="#video-02">02. Automation Exercise</a></li>
-        <li><a href="#video-03">03. Conduit</a></li>
-        <li><a href="#video-04">04. DemoQA Practice Form</a></li>
-        <li><a href="#video-05">05. DemoQA Nested Frames</a></li>
-        <li><a href="#video-06">06. Expand Testing Notes</a></li>
-        <li><a href="#video-07">07. GlobalSQA Banking</a></li>
-        <li><a href="#video-08">08. GlobalSQA Frames And Windows</a></li>
-        <li><a href="#video-09">09. Mercury Tours</a></li>
-        <li><a href="#video-10">10. OrangeHRM</a></li>
-        <li><a href="#video-11">11. ParaBank</a></li>
-        <li><a href="#video-12">12. SauceDemo</a></li>
-        <li><a href="#video-13">13. TestMu Nested Frames</a></li>
-        <li><a href="#video-14">14. TestMu Playground</a></li>
-        <li><a href="#video-15">15. Snipe-IT Demo</a></li>
-        <li><a href="#video-16">16. SuiteCRM Demo</a></li>
-        <li><a href="#video-17">17. Dolibarr Demo</a></li>
-      </ol>
-    </nav>
+    <main id="main">
+      <noscript>
+        <section class="noscript-fallback" aria-labelledby="noscript-title">
+          <h2 id="noscript-title">录屏列表</h2>
+          <p>当前浏览器未启用 JavaScript，主播放器与放映目录不可用。可直接打开以下视频文件：</p>
+          <ol>
+            <li><span>01. Advantage Online Shopping</span><a href="business/01-advantage-online-shopping.mp4">business/01-advantage-online-shopping.mp4</a></li>
+            <li><span>02. Automation Exercise</span><a href="business/02-automation-exercise.mp4">business/02-automation-exercise.mp4</a></li>
+            <li><span>03. Conduit</span><a href="business/03-conduit.mp4">business/03-conduit.mp4</a></li>
+            <li><span>04. DemoQA Practice Form</span><a href="business/04-demoqa-practice-form.mp4">business/04-demoqa-practice-form.mp4</a></li>
+            <li><span>05. DemoQA Nested Frames</span><a href="business/05-demoqa-nested-frames.mp4">business/05-demoqa-nested-frames.mp4</a></li>
+            <li><span>06. Expand Testing Notes</span><a href="business/06-expand-testing-notes.mp4">business/06-expand-testing-notes.mp4</a></li>
+            <li><span>07. GlobalSQA Banking</span><a href="business/07-globalsqa-banking.mp4">business/07-globalsqa-banking.mp4</a></li>
+            <li><span>08. GlobalSQA Frames And Windows</span><a href="business/08-globalsqa-frames-and-windows.mp4">business/08-globalsqa-frames-and-windows.mp4</a></li>
+            <li><span>09. Mercury Tours</span><a href="business/09-mercury-tours.mp4">business/09-mercury-tours.mp4</a></li>
+            <li><span>10. OrangeHRM</span><a href="business/10-orangehrm.mp4">business/10-orangehrm.mp4</a></li>
+            <li><span>11. ParaBank</span><a href="business/11-parabank.mp4">business/11-parabank.mp4</a></li>
+            <li><span>12. SauceDemo</span><a href="business/12-saucedemo.mp4">business/12-saucedemo.mp4</a></li>
+            <li><span>13. TestMu Nested Frames</span><a href="business/13-testmu-nested-frames.mp4">business/13-testmu-nested-frames.mp4</a></li>
+            <li><span>14. TestMu Playground</span><a href="business/14-testmu-playground.mp4">business/14-testmu-playground.mp4</a></li>
+            <li><span>15. Snipe-IT Demo</span><a href="business/15-snipe-it.mp4">business/15-snipe-it.mp4</a></li>
+            <li><span>16. SuiteCRM Demo</span><a href="business/16-suitecrm.mp4">business/16-suitecrm.mp4</a></li>
+            <li><span>17. Dolibarr Demo</span><a href="business/17-dolibarr.mp4">business/17-dolibarr.mp4</a></li>
+          </ol>
+        </section>
+      </noscript>
 
-    <main>
-      <h2 class="group-title" id="basic">基础业务验证（14 条）</h2>
-      <p class="group-note">14 条真实公开站点自然语言任务，13 条 PASSED + 1 条 XFAIL。</p>
-      <div class="cards">
+      <div class="screening-layout">
+        <div class="stage-column">
+          <section class="stage" aria-labelledby="current-site current-title">
+            <div class="screen">
+              <video id="player" controls preload="metadata" playsinline aria-label="当前录制视频">
+                您的浏览器不支持 HTML5 视频播放。
+              </video>
+            </div>
 
-        <article class="card" id="video-01">
-          <div class="card-head">
-            <h3>01. Advantage Online Shopping — PASSED</h3>
+            <div class="stage-body">
+              <div class="stage-topline">
+                <span class="stage-number" id="current-number">01</span>
+                <span class="stage-total">/ 17</span>
+                <span class="status-badge" id="current-status" data-status="passed">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  <span class="status-label">PASSED</span>
+                </span>
+              </div>
+
+              <header class="stage-heading">
+                <h2 class="stage-site" id="current-site">Advantage Online Shopping</h2>
+                <p class="stage-title" id="current-title">HP Chromebook 加购校验</p>
+              </header>
+
+              <p class="stage-meta" id="current-meta">
+                <span id="current-category">基础业务验证</span>
+                <span class="meta-sep" id="current-steps-sep" aria-hidden="true" hidden>·</span>
+                <span class="meta-steps" id="current-steps" hidden></span>
+              </p>
+
+              <p class="stage-desc" id="current-desc"></p>
+
+              <p class="stage-note" id="current-note" hidden>
+                <span class="note-mark" id="current-note-mark" aria-hidden="true">*</span><span id="current-note-text"></span>
+              </p>
+
+              <section class="task-panel" aria-labelledby="task-heading">
+                <div class="task-head">
+                  <h3 class="task-heading" id="task-heading">任务内容</h3>
+                  <span class="task-source" id="current-task-source"></span>
+                </div>
+                <pre class="task-text" id="current-task" tabindex="0" aria-label="完整任务文本"></pre>
+                <p class="task-hint">任务文本中的 <code>&lt;唯一后缀&gt;</code> 在执行时替换为一次性随机后缀。</p>
+              </section>
+
+              <div class="stage-nav" role="group" aria-label="切换录屏">
+                <button type="button" class="nav-btn" id="prev-btn" disabled>← 上一条</button>
+                <button type="button" class="nav-btn" id="next-btn">下一条 →</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="track-column" aria-label="放映目录">
+          <div class="tracklist-head">
+            <h2>放映目录</h2>
+            <span class="tracklist-count">17 条</span>
           </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">等待 SPA 首页 → LAPTOPS → HP Chromebook 数量 2 加购 → 校验购物车名称、数量与 $599.98（不支付）。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/01-advantage-online-shopping.mp4"></video>
-          <p class="anchor-link"><a href="#video-01">#video-01</a></p>
-        </article>
-
-        <article class="card" id="video-02">
-          <div class="card-head">
-            <h3>02. Automation Exercise — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">注册新用户 → 搜索 Blue Top → 数量 2 加购 → 校验名称、数量与总价 Rs. 1000。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/02-automation-exercise.mp4"></video>
-          <p class="anchor-link"><a href="#video-02">#video-02</a></p>
-        </article>
-
-        <article class="card" id="video-03">
-          <div class="card-head">
-            <h3>03. Conduit — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">注册用户 → 发布含标题、正文与标签 <code>automaton</code> 的文章 → 校验详情页与 My Posts 列表。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/03-conduit.mp4"></video>
-          <p class="anchor-link"><a href="#video-03">#video-03</a></p>
-        </article>
-
-        <article class="card" id="video-04">
-          <div class="card-head">
-            <h3>04. DemoQA Practice Form — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">填写全部表单字段（姓名、邮箱、性别、手机、日期、科目、爱好、地址、州与城市）→ 提交 → 校验确认弹窗。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/04-demoqa-practice-form.mp4"></video>
-          <p class="anchor-link"><a href="#video-04">#video-04</a></p>
-        </article>
-
-        <article class="card" id="video-05">
-          <div class="card-head">
-            <h3>05. DemoQA Nested Frames — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">校验主页面 → <code>frame1</code> → 子 frame 三层嵌套、父子文本与隔离 → 刷新后再次校验。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/05-demoqa-nested-frames.mp4"></video>
-          <p class="anchor-link"><a href="#video-05">#video-05</a></p>
-        </article>
-
-        <article class="card" id="video-06">
-          <div class="card-head">
-            <h3>06. Expand Testing Notes — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">注册并登录 → 新建 Work 笔记 → 编辑标题 → 校验列表中的新标题与描述。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/06-expand-testing-notes.mp4"></video>
-          <p class="anchor-link"><a href="#video-06">#video-06</a></p>
-        </article>
-
-        <article class="card" id="video-07">
-          <div class="card-head">
-            <h3>07. GlobalSQA Banking — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">经理新增客户并开户 → 客户登录 → 存款 100 → 校验余额与交易记录。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/07-globalsqa-banking.mp4"></video>
-          <p class="anchor-link"><a href="#video-07">#video-07</a></p>
-        </article>
-
-        <article class="card" id="video-08">
-          <div class="card-head">
-            <h3>08. GlobalSQA Frames And Windows — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">安全处理 Google vignette 遮罩 → 等待 iFrame 懒加载的 Trainings 内容并点击培训链接 → 打开/关闭 New Tab 与 New Window（如实记录实际行为）。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/08-globalsqa-frames-and-windows.mp4"></video>
-          <p class="anchor-link"><a href="#video-08">#video-08</a></p>
-        </article>
-
-        <article class="card" id="video-09">
-          <div class="card-head">
-            <h3>09. Mercury Tours — XFAIL</h3>
-          </div>
-          <p class="card-meta">基础业务验证 · 外部站点当前无可用座位</p>
-          <p class="desc">注册 → SIGN-ON 登录 → New York 至 San Francisco 往返航班查询；外部站点显示无可用座位，任务如实失败并标记 XFAIL。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/09-mercury-tours.mp4"></video>
-          <p class="anchor-link"><a href="#video-09">#video-09</a></p>
-        </article>
-
-        <article class="card" id="video-10">
-          <div class="card-head">
-            <h3>10. OrangeHRM — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">Admin 登录 → PIM 新增员工并保存 → 在 Employee List 搜索校验。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/10-orangehrm.mp4"></video>
-          <p class="anchor-link"><a href="#video-10">#video-10</a></p>
-        </article>
-
-        <article class="card" id="video-11">
-          <div class="card-head">
-            <h3>11. ParaBank — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">注册 → 开立储蓄账户 → 转账 $10 → 校验 "Transfer Complete!"、余额与流水。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/11-parabank.mp4"></video>
-          <p class="anchor-link"><a href="#video-11">#video-11</a></p>
-        </article>
-
-        <article class="card" id="video-12">
-          <div class="card-head">
-            <h3>12. SauceDemo — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">标准用户登录 → 价格从高到低排序 → 加购前两件商品 → 购物车确认 → Checkout/Finish → 校验 "Thank you for your order!"。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/12-saucedemo.mp4"></video>
-          <p class="anchor-link"><a href="#video-12">#video-12</a></p>
-        </article>
-
-        <article class="card" id="video-13">
-          <div class="card-head">
-            <h3>13. TestMu Nested Frames — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">校验 4 个同级 frame（top/left/right/bottom）及 <code>frame-right</code> 内嵌 <code>frame-inner</code> 的内容、层级与刷新恢复。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/13-testmu-nested-frames.mp4"></video>
-          <p class="anchor-link"><a href="#video-13">#video-13</a></p>
-        </article>
-
-        <article class="card" id="video-14">
-          <div class="card-head">
-            <h3>14. TestMu Playground — PASSED</h3>
-          </div>
-          <p class="card-meta">基础业务验证</p>
-          <p class="desc">Simple Form 输入 "Hello Artemis" 回显 → 将第一个 Drag &amp; Drop Slider 调到 95 并校验输出。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/14-testmu-playground.mp4"></video>
-          <p class="anchor-link"><a href="#video-14">#video-14</a></p>
-        </article>
-
+          <nav class="track-nav" aria-label="录屏列表">
+            <div id="tracklist"></div>
+            <p class="tracklist-hint">选择条目即可切换放映；也可使用地址栏 <code>#video-01</code> 至 <code>#video-17</code> 直达任意一条。</p>
+          </nav>
+        </aside>
       </div>
 
-      <h2 class="group-title" id="complex">复杂业务流程验证（50+ 步，3 条）</h2>
-      <p class="group-note">3 条 50+ 步复杂站点自然语言任务的执行成功录屏。</p>
-      <div class="cards">
-
-        <article class="card" id="video-15">
-          <div class="card-head">
-            <h3>15. Snipe-IT Demo — PASSED</h3>
-          </div>
-          <p class="card-meta">复杂业务流程 · 172 步</p>
-          <p class="desc">登录 → 创建 Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout 给用户并确认用户资产 → 创建配件并领用、创建许可并分配 Seat → 执行 Audit → Check in 归还并核对 History/Activity。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/15-snipe-it.mp4"></video>
-          <p class="anchor-link"><a href="#video-15">#video-15</a></p>
-        </article>
-
-        <article class="card" id="video-16">
-          <div class="card-head">
-            <h3>16. SuiteCRM Demo — PASSED</h3>
-          </div>
-          <p class="card-meta">复杂业务流程 · 198 步</p>
-          <p class="desc">登录 → 创建 Account / Contact / Lead / Opportunity / Quote → 创建关联商机的 Task / Call / Meeting → 商机阶段逐步推进至 Closed Won → 核对客户关联记录与各模块搜索。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/16-suitecrm.mp4"></video>
-          <p class="anchor-link"><a href="#video-16">#video-16</a></p>
-        </article>
-
-        <article class="card" id="video-17">
-          <div class="card-head">
-            <h3>17. Dolibarr Demo — PASSED*</h3>
-          </div>
-          <p class="card-meta">复杂业务流程 · 191 步</p>
-          <p class="desc">选择演示配置登录 → 创建 Third party / Contact / Product → 创建报价单并 Validate → 转 Sales order → 转 Customer invoice（Payment Terms 为空先设置再 Validate）→ 登记收款 → 创建 Project 与 Task 并核对关联金额状态。</p>
-          <video controls preload="metadata" width="100%" playsinline src="business/17-dolibarr.mp4"></video>
-          <p class="anchor-link"><a href="#video-17">#video-17</a></p>
-        </article>
-
-      </div>
-
-      <div class="footnotes" id="footnotes">
-        <p>
-          * Dolibarr 演示站发票 <code>Validate</code> 仍可能因服务端 <code>BLOCKEDLOG_HMAC_KEY</code>
-          配置错误保持 Draft；任务按约定记录一次错误后跳过收款、继续完成项目与任务并如实总结，完成校验通过。
-          详见仓库 <code>tests/business/README.md</code> 的 Dolibarr 发票验证说明。
-        </p>
-      </div>
+      <section class="notes" id="footnotes" aria-labelledby="notes-title">
+        <h2 id="notes-title">说明</h2>
+        <div class="notes-body">
+          <p>
+            <span class="note-mark" aria-hidden="true">*</span>Dolibarr 演示站发票 <code>Validate</code> 仍可能因服务端 <code>BLOCKEDLOG_HMAC_KEY</code>
+            配置错误保持 Draft；任务按约定记录一次错误后跳过收款、继续完成项目与任务并如实总结，完成校验通过。
+            详见仓库 <code>tests/business/README.md</code> 的 Dolibarr 发票验证说明。
+          </p>
+          <p>
+            <span class="note-mark" aria-hidden="true">XFAIL</span>09 Mercury Tours：外部站点显示无可用座位，任务如实失败并标记 XFAIL；该说明同时保留在对应录屏描述中。
+          </p>
+        </div>
+      </section>
     </main>
 
-    <footer>
-      完整文档与测试说明见 <a href="https://github.com/jaxonister/artemis_web">Artemis Web 仓库</a>。
-      播放页静态托管于 GitHub Pages，所有视频文件位于本目录的 <code>business/</code> 下。
+    <footer class="site-footer">
+      <p>完整文档与测试说明见 <a href="https://github.com/jaxonister/artemis_web">Artemis Web 仓库</a>。</p>
+      <p>播放页静态托管于 GitHub Pages，所有视频文件位于本目录的 <code>business/</code> 下。</p>
     </footer>
   </div>
+
+  <div class="sr-only" id="live-region" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const RECORDINGS = [
+        {
+          id: 'video-01',
+          title: 'HP Chromebook 加购校验',
+          site: 'Advantage Online Shopping',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '等待 SPA 首页 → LAPTOPS → HP Chromebook 数量 2 加购 → 校验购物车名称、数量与 $599.98（不支付）。',
+          src: 'business/01-advantage-online-shopping.mp4',
+          taskSource: 'tests/business/test_advantage_shopping.py',
+          task: "打开 https://www.advantageonlineshopping.com/ ，等待 SPA 首页加载完成。\n进入 LAPTOPS 分类，找到并打开 \"HP Chromebook 14 G1(ENERGY STAR)\" 商品详情页，确认商品名称为 HP Chromebook。\n将商品数量设为 2，点击 ADD TO CART 加入购物车。点击购物车图标打开购物车页面，确认购物车中商品名称包含 HP Chromebook、数量为 2、价格为 $599.98，小计与总计均为 $599.98。\n不要进行支付或提交订单。该站点是较慢的 SPA，请耐心等待页面内容和元素出现。完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-02',
+          title: 'Blue Top 搜索与加购',
+          site: 'Automation Exercise',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '注册新用户 → 搜索 Blue Top → 数量 2 加购 → 校验名称、数量与总价 Rs. 1000。',
+          src: 'business/02-automation-exercise.mp4',
+          taskSource: 'tests/business/test_automation_exercise.py',
+          task: "打开 https://automationexercise.com/ ，注册一个新测试用户：姓名 AutoBiz<唯一后缀>，邮箱 auto+<唯一后缀>@example.com，密码 Biz@<唯一后缀>123，个人资料使用测试数据（地址 123 Test Street, Testville, California, 90001，手机 5550100），完成注册并确认已登录。\n进入 Products 页面搜索 \"Blue Top\"，打开 Blue Top 商品详情页，将数量设为 2 并点击 Add to cart 加入购物车，然后进入购物车页面。\n在 Cart 页面确认商品名称为 Blue Top、数量为 2、单价 Rs. 500、小计和总价均为 Rs. 1000。不要提交支付。该站点可能较慢，请耐心等待页面加载。\n完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-03',
+          title: '发布文章并校验列表',
+          site: 'Conduit',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '注册用户 → 发布含标题、正文与标签 `automaton` 的文章 → 校验详情页与 My Posts 列表。',
+          src: 'business/03-conduit.mp4',
+          taskSource: 'tests/business/test_conduit.py',
+          task: "打开 https://conduit.bondaracademy.com/ ，点击 Sign up 注册新用户：Username 为 auto_biz_<唯一后缀>，Email 为 auto+<唯一后缀>@example.com，Password 为 Biz@<唯一后缀>123，注册成功后确认已登录。\n点击 New Article 发布文章：Article Title 填写 \"Biz Article <唯一后缀>\"，正文填写 \"This is a business test article body for Artemis.\"，Tags 输入 automaton 并确认标签已添加，点击 Publish Article 发布。\n发布后确认进入文章详情页，核对标题包含 \"Biz Article <唯一后缀>\"、正文正确显示、标签 automaton 可见。然后点击导航中的 My Posts 进入个人文章列表，确认列表中出现标题为 \"Biz Article <唯一后缀>\" 的文章。\n完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-04',
+          title: '完整表单填写与提交',
+          site: 'DemoQA Practice Form',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '填写全部表单字段（姓名、邮箱、性别、手机、日期、科目、爱好、地址、州与城市）→ 提交 → 校验确认弹窗。',
+          src: 'business/04-demoqa-practice-form.mp4',
+          taskSource: 'tests/business/test_demoqa.py',
+          task: "打开 https://demoqa.com/automation-practice-form ，等待 Practice Form 加载完成。\n填写表单全部字段：First Name 为 Auto，Last Name 为 Test，Email 为 auto<唯一后缀>@example.com，Gender 选择 Female，Mobile 为 5551234567，Date of Birth 选择 1995 年 4 月 15 日（1995-04-15），Subjects 依次输入并选择 Maths 和 Computer Science，Hobbies 勾选 Reading，Current Address 填写 123 Test Street, Testville，State 选择 NCR，City 选择 Delhi。\n点击 Submit 提交表单，等待确认弹窗出现。核对弹窗标题为 \"Thanks for submitting the form\"，并确认弹窗中 Student Name 为 Auto Test、Student Email 为 auto<唯一后缀>@example.com、Gender 为 Female、Mobile 为 5551234567、Date of Birth 为 15 April,1995、Subjects 为 Maths, Computer Science、Hobbies 为 Reading、Address 为 123 Test Street, Testville、State and City 为 NCR Delhi。\n完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-05',
+          title: '三层嵌套 Frame 校验',
+          site: 'DemoQA Nested Frames',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '校验主页面 → `frame1` → 子 frame 三层嵌套、父子文本与隔离 → 刷新后再次校验。',
+          src: 'business/05-demoqa-nested-frames.mp4',
+          taskSource: 'tests/business/test_demoqa_nested_frames.py',
+          task: "打开 https://demoqa.com/nestedframes ，等待页面加载完成。\n确认页面存在三层文档嵌套结构：主页面内有一个名为 frame1 的父 iframe（加载 sampleiframe.html），该父 iframe 内部还嵌套了一个子 iframe（srcdoc 内容）。读取并确认父 iframe 显示文本 \"Parent frame\"，子 iframe 显示文本 \"Child Iframe\"；同时确认主页面本身不直接包含 \"Parent frame\" 和 \"Child Iframe\" 文本，frame 内容相互隔离。\n然后刷新页面，等待加载完成后再次确认主页面 → frame1 → 子 frame 的三层嵌套结构仍然存在，且父 iframe 文本仍为 \"Parent frame\"、子 iframe 文本仍为 \"Child Iframe\"。\n完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-06',
+          title: 'Work 笔记创建与编辑',
+          site: 'Expand Testing Notes',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '注册并登录 → 新建 Work 笔记 → 编辑标题 → 校验列表中的新标题与描述。',
+          src: 'business/06-expand-testing-notes.mp4',
+          taskSource: 'tests/business/test_expand_notes.py',
+          task: "打开 https://practice.expandtesting.com/notes/app ，进入注册页面注册新账号：Email 为 auto+<唯一后缀>@example.com，Name 为 Biz<唯一后缀>，Password 和 Confirm Password 均为 Biz@<唯一后缀>123，点击 Register 提交注册，注册成功后点击登录链接并用刚注册的邮箱和密码登录。\n登录后点击 \"+ Add Note\"，分类选择 Work，标题填写 \"Biz Note <唯一后缀>\"，描述填写 \"Business note description <唯一后缀>\"，点击 Create 创建笔记。\n在笔记列表中确认出现标题为 \"Biz Note <唯一后缀>\" 的笔记；点击该笔记的 Edit 按钮，将标题修改为 \"Biz Note <唯一后缀> Updated\"，点击 Save 保存。\n确认笔记列表中的标题已更新为 \"Biz Note <唯一后缀> Updated\"，且笔记描述仍为 \"Business note description <唯一后缀>\"。完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-07',
+          title: '开户、存款与流水核对',
+          site: 'GlobalSQA Banking',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '经理新增客户并开户 → 客户登录 → 存款 100 → 校验余额与交易记录。',
+          src: 'business/07-globalsqa-banking.mp4',
+          taskSource: 'tests/business/test_globalsqa_banking.py',
+          task: "打开 https://www.globalsqa.com/angularJs-protractor/BankingProject/ ，点击 Bank Manager Login 进入经理页面。\n点击 Add Customer 页签，填写 First Name 为 Auto、Last Name 为 Biz<唯一后缀>、Post Code 为 90001，点击 Add Customer 提交，确认弹窗提示客户添加成功。\n点击 Open Account 页签，选择客户 Auto Biz<唯一后缀>、币种 Dollar，点击 Process 开户，记录弹窗返回的新账号。\n点击 Home 返回首页，再点击 Customer Login，选择客户 Auto Biz<唯一后缀> 并点击 Login 登录，确认欢迎信息显示 Auto Biz<唯一后缀> 且余额为 0。\n点击 Deposit 页签，在 Amount 输入 100 并提交，确认存款成功且余额变为 100。最后点击 Transactions 页签，确认交易列表中能看到这笔 100 的 Credit 存款记录，账号与前面开户账号一致。\n不要点击 Reset 按钮。完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-08',
+          title: '遮罩处理与多窗口操作',
+          site: 'GlobalSQA Frames And Windows',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '安全处理 Google vignette 遮罩 → 等待 iFrame 懒加载的 Trainings 内容并点击培训链接 → 打开/关闭 New Tab 与 New Window（如实记录实际行为）。',
+          src: 'business/08-globalsqa-frames-and-windows.mp4',
+          taskSource: 'tests/business/test_globalsqa_frames_windows.py',
+          task: "打开 https://www.globalsqa.com/demo-site/frames-and-windows/ ，等待页面加载完成。如果页面出现 Google vignette 广告遮罩（例如 id 为 google_vignette 的全屏遮罩），请按 Escape 或安全忽略/关闭遮罩并恢复页面可滚动，绝不点击任何广告内容。\n点击 iFrame 标签页，等待懒加载的 iframe（name 为 globalSqa，内容来自 /trainings/）加载完成。确认 iframe 内显示 \"Trainings\" 标题以及培训课程列表（例如 \"Selenium 3.0 Training\" 和 \"Appium Training\"），并尝试点击 \"Selenium 3.0 Training\" 链接，确认 iframe 内跳转到培训详情页，而顶层页面地址保持不变。如果点击前再次出现广告遮罩，按同样方式安全处理。\n刷新页面（或重新打开页面）后重新切换到 iFrame 标签，确认 iframe 中的培训列表可以再次加载。\n然后切换到 \"Open New Tab\" 标签，点击页面中的 \"Click Here\"，确认打开了新的标签页，等待新页面加载后关闭新标签页并回到原页面；再切换到 \"Open New Window\" 标签，点击 \"Click Here\"，确认打开新窗口或新页面后关闭并回到原页面。若站点当前能力无法打开新窗口，请如实记录实际结果，不要伪造成功。\n完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-09',
+          title: '往返航班查询',
+          site: 'Mercury Tours',
+          category: '基础业务验证',
+          status: 'xfail',
+          steps: null,
+          desc: '注册 → SIGN-ON 登录 → New York 至 San Francisco 往返航班查询；外部站点显示无可用座位，任务如实失败并标记 XFAIL。',
+          src: 'business/09-mercury-tours.mp4',
+          taskSource: 'tests/business/test_mercury_tours.py',
+          task: "打开 https://demo.guru99.com/test/newtours/ ，点击 REGISTER 注册新用户：First Name 为 Auto，Last Name 为 Biz<唯一后缀>，Phone 为 5550100，Email 和 User Name 均为 auto_biz_<唯一后缀>@example.com，Address 为 123 Test Street，City 为 Testville，State 为 CA，Postal Code 为 90001，Country 选择 UNITED STATES，Password 和 Confirm Password 均为 Biz@<唯一后缀>123。\n提交注册并确认出现 \"Thank you for registering.\"；然后点击 sign-in，在 SIGN-ON 页面使用用户名 auto_biz_<唯一后缀>@example.com 和密码 Biz@<唯一后缀>123 登录，确认登录成功。\n点击 Flights 进入航班查询页面，选择 round trip 往返，出发城市 fromPort 选择 New York，目的城市 toPort 选择 San Francisco，选择从 12 月 30 日出发、12 月 31 日返回，乘客人数 2，舱位 Business，航空公司选择 Unified Airlines，点击 Continue 查询航班。\n如果结果页显示可用航班和票价，请如实总结查询到的航班结果；如果页面显示 \"No Seats Avaialble\" 或明确的无可用座位信息，请不要伪造订票或选座，直接以 failed 结束并在总结中明确写出页面显示的无座位信息。完成后总结实际结果。",
+          note: null,
+          statusNote: '外部站点当前无可用座位，任务如实失败并标记 XFAIL。'
+        },
+        {
+          id: 'video-10',
+          title: '新增员工并在列表检索',
+          site: 'OrangeHRM',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: 'Admin 登录 → PIM 新增员工并保存 → 在 Employee List 搜索校验。',
+          src: 'business/10-orangehrm.mp4',
+          taskSource: 'tests/business/test_orangehrm.py',
+          task: "打开 https://opensource-demo.orangehrmlive.com/web/index.php/auth/login ，使用用户名 Admin、密码 admin123 登录 OrangeHRM。\n登录后进入 PIM 模块，点击 Add Employee，填写 First Name 为 Auto、Last Name 为 Biz<唯一后缀>，点击 Save 保存新员工，等待保存成功。\n然后进入 Employee List 页面，在员工姓名搜索框中输入 Auto Biz<唯一后缀> 并点击 Search，确认搜索结果列表中能看到员工 Auto Biz<唯一后缀>，并核对姓名正确。\n不要修改或删除其他员工数据。完成后以 success 结束并总结结果。该站点较慢，请耐心等待页面加载。",
+          note: null
+        },
+        {
+          id: 'video-11',
+          title: '开户、转账与余额核对',
+          site: 'ParaBank',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '注册 → 开立储蓄账户 → 转账 $10 → 校验 "Transfer Complete!"、余额与流水。',
+          src: 'business/11-parabank.mp4',
+          taskSource: 'tests/business/test_parabank.py',
+          task: "打开 https://parabank.parasoft.com/parabank/index.htm ，点击 Register 注册新用户，所有字段使用一次性测试数据：First Name 为 Auto，Last Name 为 Biz<唯一后缀>，Address 为 123 Test Street，City 为 Testville，State 为 CA，Zip Code 为 90001，Phone 为 555-0100，SSN 为 123-45-6789，Username 为 parabank_<唯一后缀>，Password 和 Confirm 均为 Biz@<唯一后缀>123。\n点击 Register 提交注册并确认注册成功并已自动登录。进入 Accounts Overview 确认初始账户和余额；点击 Open New Account，账户类型选择 SAVINGS，从已有账户划转开立新账户，记录新账号。然后点击 Transfer Funds，Amount 填写 10，From 选择新开立的储蓄账户，To 选择原账户，点击 Transfer 提交转账。\n验证页面显示 \"Transfer Complete!\"；回到 Accounts Overview 核对两个账户的余额已按转账 10 美元发生变化，再打开新账户的 Activity（交易流水），确认能看到这笔 10.00 的转账记录。不要进行 Bill Pay 或其它真实操作。完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-12',
+          title: '商品排序、加购与下单',
+          site: 'SauceDemo',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '标准用户登录 → 价格从高到低排序 → 加购前两件商品 → 购物车确认 → Checkout/Finish → 校验 "Thank you for your order!"。',
+          src: 'business/12-saucedemo.mp4',
+          taskSource: 'tests/business/test_saucedemo.py',
+          task: "打开 https://www.saucedemo.com/ ，使用用户名 standard_user、密码 secret_sauce 登录。\n进入商品列表后，把排序方式选择为价格从高到低（Price (high to low)），确认商品按价格从高到低降序排列。\n把排序后前两件商品分别点击 Add to cart 加入购物车，打开购物车页面确认两件商品都在且每件数量为 1。\n点击 Checkout，填写 First Name 为 Auto、Last Name 为 Biz<唯一后缀>、Zip/Postal Code 为 90001，点击 Continue 进入订单摘要页，确认两件商品和合计金额正确，再点击 Finish 提交订单。\n验证页面出现 \"Thank you for your order!\"。完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-13',
+          title: '同级与内嵌 Frame 校验',
+          site: 'TestMu Nested Frames',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: '校验 4 个同级 frame（top/left/right/bottom）及 `frame-right` 内嵌 `frame-inner` 的内容、层级与刷新恢复。',
+          src: 'business/13-testmu-nested-frames.mp4',
+          taskSource: 'tests/business/test_testmu_nested_frames.py',
+          task: "打开 https://www.testmuai.com/selenium-playground/nested-frames/ ，等待页面加载完成。\n确认页面存在 4 个同级 iframe：frame-top 显示 \"Top Frame\" 与 id=\"frame-top\"，frame-left 显示 \"Left Frame\" 与 id=\"frame-left\"，frame-right 显示 \"Right Frame\" 与 id=\"frame-right\" 且包含嵌套说明文案，frame-bottom 显示 \"Bottom Frame\" 与 id=\"frame-bottom\"。\n进一步确认只有 frame-right 内部嵌套了一个名为 frame-inner 的子 iframe，该子 iframe 显示 \"Nested Inner Frame\" 与 id=\"frame-inner\"；frame-top、frame-left、frame-bottom 内部没有嵌套子 frame。校验 4 个同级 frame 与 frame-inner 的内容和父子层级正确。\n然后刷新页面，等待加载完成后再次确认 4 个同级 frame 以及 frame-right 内嵌 frame-inner 的结构与内容保持不变。\n完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-14',
+          title: '表单回显与滑块校验',
+          site: 'TestMu Playground',
+          category: '基础业务验证',
+          status: 'passed',
+          steps: null,
+          desc: 'Simple Form 输入 "Hello Artemis" 回显 → 将第一个 Drag & Drop Slider 调到 95 并校验输出。',
+          src: 'business/14-testmu-playground.mp4',
+          taskSource: 'tests/business/test_testmu_playground.py',
+          task: "打开 https://www.testmuai.com/selenium-playground/simple-form-demo/ ，等待页面控件可用。在 Simple Form Demo 的输入框中输入 \"Hello Artemis\"，点击 Get Checked Value 按钮，确认页面回显 \"Hello Artemis\"。\n然后打开 https://www.testmuai.com/selenium-playground/drag-drop-range-sliders-demo/ ，将第一个滑块（slider1）的值调整到 95，确认滑块值为 95 且输出显示为 95。\n该站点为 Next.js 应用，页面加载后请稍等片刻再操作控件。完成后以 success 结束并总结结果。",
+          note: null
+        },
+        {
+          id: 'video-15',
+          title: '资产、配件与许可全流程',
+          site: 'Snipe-IT Demo',
+          category: '复杂业务流程',
+          status: 'passed',
+          steps: 172,
+          desc: '登录 → 创建 Location / Supplier / Manufacturer / Category / Asset Model / User / Asset → Checkout 给用户并确认用户资产 → 创建配件并领用、创建许可并分配 Seat → 执行 Audit → Check in 归还并核对 History/Activity。',
+          src: 'business/15-snipe-it.mp4',
+          taskSource: 'tests/business/test_snipeit.py',
+          task: "打开 https://demo.snipeitapp.com/login，使用 admin / password 登录。页面提示 DEMO MODE，部分设置功能可能被禁用，不要修改全局设置。\n依次创建基础数据（均带唯一后缀）：Locations 创建 Auto Lab <唯一后缀>；Suppliers 创建 Auto Supplier <唯一后缀>；Manufacturers 创建 AutoBrand <唯一后缀>；Categories 创建 Auto Laptops <唯一后缀>（类别类型选 Asset/Laptop 或页面可用值）；Status Labels 使用已有的 Ready to Deploy，不要修改已有状态。\n在 Asset Models 创建型号：Name AutoBook <唯一后缀>，Manufacturer AutoBrand <唯一后缀>，Category Auto Laptops <唯一后缀>，Model Number AB-<唯一后缀>，保存并确认型号详情。\n在 Users 创建测试用户：First Name Auto，Last Name Employee<唯一后缀>，Username auto_<唯一后缀>，Email auto+<唯一后缀>@example.com，Password Biz@<唯一后缀>123，保存并确认用户创建成功。\n在 Assets 创建资产：Asset Tag AUTO-<唯一后缀>，Serial SN-<唯一后缀>，Model AutoBook <唯一后缀>，Status Ready to Deploy，Location Auto Lab <唯一后缀>，Purchase Date 2026-12-01，Purchase Cost 1200，Warranty 24 months，Supplier Auto Supplier <唯一后缀>；保存并确认资产详情信息完整。\n将资产 Checkout 给用户 Auto Employee<唯一后缀>，确认资产状态变为 Deployed 且显示当前使用人；打开用户详情页确认资产在用户名下。\n在 Accessories 创建配件：Name Auto Dock <唯一后缀>，Quantity 3（或页面可填的可用数量），保存后 Checkout 1 个配件给 Auto Employee<唯一后缀>，确认配件剩余数量减少且用户页面显示领用记录。\n在 Licenses 创建软件许可：Name Auto Software <唯一后缀>，Seats 2，保存后分配 1 个 Seat 给 Auto Employee<唯一后缀>，确认剩余 Seat 数为 1。\n对资产 AUTO-<唯一后缀> 执行 Audit：位置选择 Auto Lab <唯一后缀>，Next Audit Date 填写 2027-06-01，保存并确认资产历史出现审计记录。\n将资产从 Auto Employee<唯一后缀> Check in 归还，确认状态恢复为 Ready to Deploy、当前位置为 Auto Lab <唯一后缀>；打开资产 History/Activity 确认包含创建、Checkout、Audit、Checkin 记录。\n完成后以 success 结束并总结资产、用户、配件、许可和归还状态。不要删除已有记录，不要修改系统级设置；如果 DEMO MODE 禁用某个创建功能，请如实记录实际结果，不要伪造成功。",
+          note: null
+        },
+        {
+          id: 'video-16',
+          title: '客户、商机与关联记录流转',
+          site: 'SuiteCRM Demo',
+          category: '复杂业务流程',
+          status: 'passed',
+          steps: 198,
+          desc: '登录 → 创建 Account / Contact / Lead / Opportunity / Quote → 创建关联商机的 Task / Call / Meeting → 商机阶段逐步推进至 Closed Won → 核对客户关联记录与各模块搜索。',
+          src: 'business/16-suitecrm.mp4',
+          taskSource: 'tests/business/test_suitecrm.py',
+          task: "打开 https://demo.suiteondemand.com/index.php?action=Login&module=Users，使用 will / will 登录 SuiteCRM Demo。\n在 Accounts 创建客户：名称 AutoCRM Holdings <唯一后缀>，电话 555-0100，网站 https://auto-<唯一后缀>.example.com，行业 Technology，账单地址 Street 123 Test Street、City Testville、State CA、Postal Code 90001、Country USA；保存并确认客户详情创建成功。\n在 Contacts 创建联系人并关联客户 AutoCRM Holdings <唯一后缀>：First Name Auto，Last Name Buyer<唯一后缀>，Title Procurement Manager，Email auto+<唯一后缀>@example.com，Phone 555-0100，保存并确认关联客户。\n在 Leads 创建线索：First Name Auto，Last Name Lead<唯一后缀>，Company AutoLead Co <唯一后缀>，Email auto+<唯一后缀>@example.com，Status New，Source Web Site，保存并确认 Leads 列表中可查到。\n在 Opportunities 创建商机：名称 Auto Opportunity <唯一后缀>，关联 Account AutoCRM Holdings <唯一后缀>，Amount 25000，Expected Close Date 2027-01-31，Sales Stage Qualification，保存并确认金额和阶段正确。\n在 Quotes 创建报价单：名称 Auto Quote <唯一后缀>，关联 Account AutoCRM Holdings <唯一后缀>，关联 Opportunity Auto Opportunity <唯一后缀>，添加一条产品/服务明细（若 LINE ITEMS 区域未展开，先点击 LINE ITEMS 标题展开，再点击 ADD GROUP/ADD ROW 添加一行）：名称 Implementation Service、数量 1、单价 25000、行总价 25000（如界面要求选择已有产品/服务则选择页面可用的现有服务），保存并确认报价总额 25000。\n创建活动并关联商机 Auto Opportunity <唯一后缀>：Task 标题 Follow up <唯一后缀>、状态 Not Started、优先级 High、截止日期 2027-01-15；Call 标题 Discovery Call <唯一后缀>、状态 Planned、时长 30 分钟；Meeting 标题 Proposal Review <唯一后缀>、状态 Planned、时长 60 分钟、关联联系人 Auto Buyer<唯一后缀>。\n返回 Auto Opportunity <唯一后缀> 编辑：先将 Sales Stage 改为 Needs Analysis 并保存，再改为 Proposal/Price Quote 并保存，最后改为 Closed Won，Amount 保持 25000，保存并确认阶段显示 Closed Won。\n返回 Account AutoCRM Holdings <唯一后缀> 详情页检查关联的 Contact、Opportunity、Quote 和活动记录，再到各模块列表通过随机后缀搜索并确认所有测试记录可查询。\n完成后以 success 结束并总结各模块创建和关联结果。不要删除已有记录，不要修改系统设置。",
+          note: null
+        },
+        {
+          id: 'video-17',
+          title: '报价、发票、收款与项目核对',
+          site: 'Dolibarr Demo',
+          category: '复杂业务流程',
+          status: 'passed-note',
+          steps: 191,
+          desc: '选择演示配置登录 → 创建 Third party / Contact / Product → 创建报价单并 Validate → 转 Sales order → 转 Customer invoice（Payment Terms 为空先设置再 Validate）→ 登记收款 → 创建 Project 与 Task 并核对关联金额状态。',
+          src: 'business/17-dolibarr.mp4',
+          taskSource: 'tests/business/test_dolibarr.py',
+          task: "打开 https://demo.dolibarr.org/public/demo/index.php，选择 Company manufacturing products 演示配置，等待跳转到登录页面后使用 demo / demo 登录。\n在 Third parties 创建客户：名称 Auto Manufacture <唯一后缀>，性质 Customer（若页面只有 Prospect 等可用客户类型则选择可用客户类型），地址 123 Test Street，城市 Testville，邮编 90001；国家：在国家下拉的搜索框中输入 United States 过滤后选中 United States（若确实不可用则保留默认并记录，不要反复尝试）；电话 555-0100，邮箱 auto+<唯一后缀>@example.com，保存并确认客户卡片创建成功。\n在 Contacts 创建联系人并关联客户 Auto Manufacture <唯一后缀>：First Name Auto，Last Name Buyer<唯一后缀>，职位 Procurement Manager，邮箱 auto+<唯一后缀>@example.com，电话 0100000000（若出现电话格式校验提示，按提示修正后再提交），保存并确认关联客户。\n在 Products 创建产品：名称 Auto Widget <唯一后缀>，类型 Product，销售价格 250，税率保持默认，保存并确认创建成功。\n在 Commercial proposals 为客户 Auto Manufacture <唯一后缀> 创建报价单：标题/备注 Auto Proposal <唯一后缀>，添加明细行选择产品 Auto Widget <唯一后缀>、数量 2、单价 250、折扣 0；保存后确认不含税合计 500、含税总额按页面税率计算；点击 Validate 验证报价单，确认状态为已验证/已签署，不需要额外手动切换状态链接。\n从该报价单通过页面转换操作创建 Sales order：确认关联客户 Auto Manufacture <唯一后缀> 和报价单 Auto Proposal <唯一后缀>，明细为 Auto Widget <唯一后缀> 数量 2，保存/验证订单并读取状态与总额。\n从该订单创建 Customer invoice：确认关联客户与订单；检查 Payment Terms（付款条件），若为空点击 Set Payment Terms，选择页面可用的默认或立即付款条件（如 Immediate payment / Due on receipt 等实际可用项）并保存；点击 VALIDATE 验证发票并读取未付总额。\n- 若 VALIDATE 后仍为 Draft 或页面出现 BLOCKEDLOG_HMAC_KEY 等错误/警告：读取并记录一次页面提示，立即停止重复验证，不再尝试登记收款，直接继续创建项目和任务，并在最终总结中如实说明未完成项，不要伪造成功。\n- 若验证成功，再登记收款：金额等于未付总额，收款方式选择页面可用项（Cash 或 Bank transfer），日期字段使用页面日期选择器或快捷按钮并读取确认日期已写入，保存后确认发票状态变为已付款/已关闭且 Payment 列表可见该笔收款。\n在 Projects 创建项目 Auto Project <唯一后缀>，关联客户 Auto Manufacture <唯一后缀>，添加任务 Installation Task <唯一后缀> 并设为页面可用的进行中状态，保存并确认项目和任务列表显示正确。\n依次打开客户、产品、报价单、订单、发票、项目和任务页面，核对关联关系、金额和状态一致。\n完成后以 success 结束并总结，未完成项如实列出。不要删除已有数据，不要修改系统设置。",
+          note: 'Dolibarr 演示站发票 `Validate` 仍可能因服务端 `BLOCKEDLOG_HMAC_KEY` 配置错误保持 Draft；任务按约定记录一次错误后跳过收款、继续完成项目与任务并如实总结，完成校验通过。详见仓库 `tests/business/README.md` 的 Dolibarr 发票验证说明。'
+        }
+      ];
+
+      const GROUPS = [
+        { title: '基础业务验证（01–14）', start: 0, end: 14 },
+        { title: '复杂业务流程（50+ 步，15–17）', start: 14, end: 17 }
+      ];
+
+      const STATUS_LABELS = {
+        'passed': 'PASSED',
+        'xfail': 'XFAIL',
+        'passed-note': 'PASSED*'
+      };
+
+      const player = document.getElementById('player');
+      const currentNumber = document.getElementById('current-number');
+      const currentStatus = document.getElementById('current-status');
+      const currentSite = document.getElementById('current-site');
+      const currentTitle = document.getElementById('current-title');
+      const currentCategory = document.getElementById('current-category');
+      const currentStepsSep = document.getElementById('current-steps-sep');
+      const currentSteps = document.getElementById('current-steps');
+      const currentDesc = document.getElementById('current-desc');
+      const currentNote = document.getElementById('current-note');
+      const currentNoteMark = document.getElementById('current-note-mark');
+      const currentNoteText = document.getElementById('current-note-text');
+      const currentTaskSource = document.getElementById('current-task-source');
+      const currentTask = document.getElementById('current-task');
+      const prevBtn = document.getElementById('prev-btn');
+      const nextBtn = document.getElementById('next-btn');
+      const tracklist = document.getElementById('tracklist');
+      const liveRegion = document.getElementById('live-region');
+
+      let currentIndex = -1;
+      let handledHash = '';
+      let trackLinks = [];
+
+      function pad2(number) {
+        return String(number).padStart(2, '0');
+      }
+
+      function createElement(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) {
+          node.className = className;
+        }
+        if (text !== undefined) {
+          node.textContent = text;
+        }
+        return node;
+      }
+
+      function renderRichText(container, text) {
+        container.replaceChildren();
+        const parts = text.split(/`([^`]+)`/g);
+        parts.forEach(function (part, index) {
+          if (!part) {
+            return;
+          }
+          if (index % 2 === 1) {
+            container.append(createElement('code', '', part));
+          } else {
+            container.append(document.createTextNode(part));
+          }
+        });
+      }
+
+      function renderStatusBadge(status) {
+        currentStatus.dataset.status = status;
+        currentStatus.replaceChildren();
+
+        const dot = createElement('span', 'status-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        const label = createElement('span', 'status-label');
+
+        if (status === 'passed-note') {
+          label.append(document.createTextNode('PASSED'), createElement('span', 'star', '*'));
+        } else {
+          label.textContent = STATUS_LABELS[status];
+        }
+
+        currentStatus.append(dot, label);
+      }
+
+      function createTrackResult(status) {
+        const result = createElement('span', 'track-result');
+        result.dataset.status = status;
+
+        const dot = createElement('span', 'dot');
+        dot.setAttribute('aria-hidden', 'true');
+        const label = createElement('span', 'result-label');
+
+        if (status === 'passed-note') {
+          label.append(document.createTextNode('PASSED'), createElement('span', 'star', '*'));
+        } else {
+          label.textContent = STATUS_LABELS[status];
+        }
+
+        result.append(dot, label);
+        return result;
+      }
+
+      function renderTracklist() {
+        const fragment = document.createDocumentFragment();
+
+        GROUPS.forEach(function (group) {
+          const section = createElement('section', 'track-group');
+          const heading = createElement('h3', 'track-group-title', group.title);
+          const list = createElement('ol', 'track-list');
+          section.append(heading, list);
+
+          RECORDINGS.slice(group.start, group.end).forEach(function (recording, offset) {
+            const index = group.start + offset;
+            const item = createElement('li', 'track-item');
+            const link = createElement('a', 'track');
+            link.href = '#' + recording.id;
+            link.dataset.index = String(index);
+            link.dataset.id = recording.id;
+            link.title = recording.title;
+
+            link.append(
+              createElement('span', 'track-index', pad2(index + 1)),
+              createElement('span', 'track-name', recording.site),
+              createTrackResult(recording.status)
+            );
+
+            item.append(link);
+            list.append(item);
+          });
+
+          fragment.append(section);
+        });
+
+        tracklist.replaceChildren(fragment);
+        trackLinks = Array.from(tracklist.querySelectorAll('a.track'));
+      }
+
+      function updateTrackSelection(index) {
+        trackLinks.forEach(function (link, linkIndex) {
+          if (linkIndex === index) {
+            link.setAttribute('aria-current', 'true');
+          } else {
+            link.removeAttribute('aria-current');
+          }
+        });
+      }
+
+      function updateButtons(index) {
+        const hasPrev = index > 0;
+        const hasNext = index < RECORDINGS.length - 1;
+
+        prevBtn.disabled = !hasPrev;
+        nextBtn.disabled = !hasNext;
+
+        prevBtn.setAttribute(
+          'aria-label',
+          hasPrev ? '上一条：' + RECORDINGS[index - 1].site : '上一条（已是第一条）'
+        );
+        nextBtn.setAttribute(
+          'aria-label',
+          hasNext ? '下一条：' + RECORDINGS[index + 1].site : '下一条（已是最后一条）'
+        );
+      }
+
+      function updateStage(recording, index) {
+        currentNumber.textContent = pad2(index + 1);
+        renderStatusBadge(recording.status);
+        currentSite.textContent = recording.site;
+        currentTitle.textContent = recording.title;
+        currentCategory.textContent = recording.category;
+
+        const hasSteps = typeof recording.steps === 'number' && recording.steps > 0;
+        currentStepsSep.hidden = !hasSteps;
+        currentSteps.hidden = !hasSteps;
+        currentSteps.textContent = hasSteps ? recording.steps + ' 步' : '';
+
+        renderRichText(currentDesc, recording.desc);
+
+        currentTaskSource.textContent = recording.taskSource;
+        currentTask.textContent = recording.task;
+        currentTask.setAttribute(
+          'aria-label',
+          recording.site + '：' + recording.title + ' 的完整任务内容'
+        );
+        currentTask.scrollTop = 0;
+
+        const noteText = recording.note || recording.statusNote || '';
+        if (noteText) {
+          currentNote.hidden = false;
+          currentNoteMark.textContent = recording.note ? '*' : 'XFAIL';
+          renderRichText(currentNoteText, noteText);
+        } else {
+          currentNote.hidden = true;
+          currentNoteMark.textContent = '*';
+          currentNoteText.replaceChildren();
+        }
+
+        player.setAttribute('aria-label', recording.site + '：' + recording.title + ' 录屏');
+        document.title = pad2(index + 1) + ' ' + recording.site + ' · 业务验证录屏';
+      }
+
+      function writeHash(mode, id) {
+        const hash = '#' + id;
+        if (mode === 'push') {
+          history.pushState({ videoId: id }, '', hash);
+        } else if (mode === 'replace') {
+          history.replaceState({ videoId: id }, '', hash);
+        }
+        handledHash = hash;
+      }
+
+      function selectRecording(index, options) {
+        const opts = options || {};
+        const safeIndex = index >= 0 && index < RECORDINGS.length ? index : 0;
+        const recording = RECORDINGS[safeIndex];
+        const isNewSource = currentIndex !== safeIndex || player.getAttribute('src') !== recording.src;
+
+        if (opts.historyMode === 'push' || opts.historyMode === 'replace') {
+          writeHash(opts.historyMode, recording.id);
+        }
+
+        if (isNewSource) {
+          if (!player.paused) {
+            player.pause();
+          }
+          player.setAttribute('src', recording.src);
+          player.load();
+        }
+
+        currentIndex = safeIndex;
+        updateStage(recording, safeIndex);
+        updateTrackSelection(safeIndex);
+        updateButtons(safeIndex);
+
+        if (opts.announce) {
+          liveRegion.textContent =
+            '第 ' + pad2(safeIndex + 1) + ' 条，' + recording.site + '，' +
+            recording.title + '，' + STATUS_LABELS[recording.status] + '。';
+        }
+      }
+
+      function indexFromHash() {
+        const id = location.hash.replace(/^#/, '');
+        return RECORDINGS.findIndex(function (recording) {
+          return recording.id === id;
+        });
+      }
+
+      function syncFromLocation(announce) {
+        if (location.hash === handledHash) {
+          return;
+        }
+
+        handledHash = location.hash;
+        const index = indexFromHash();
+        if (index === -1) {
+          selectRecording(0, { historyMode: 'replace', announce: announce });
+        } else {
+          selectRecording(index, { announce: announce });
+        }
+      }
+
+      tracklist.addEventListener('click', function (event) {
+        const link = event.target.closest('a.track');
+        if (!link) {
+          return;
+        }
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return;
+        }
+
+        event.preventDefault();
+        const index = Number(link.dataset.index);
+        if (index === currentIndex) {
+          writeHash('replace', RECORDINGS[index].id);
+          return;
+        }
+        selectRecording(index, { historyMode: 'push', announce: true });
+      });
+
+      prevBtn.addEventListener('click', function () {
+        if (currentIndex > 0) {
+          selectRecording(currentIndex - 1, { historyMode: 'push', announce: true });
+        }
+      });
+
+      nextBtn.addEventListener('click', function () {
+        if (currentIndex < RECORDINGS.length - 1) {
+          selectRecording(currentIndex + 1, { historyMode: 'push', announce: true });
+        }
+      });
+
+      window.addEventListener('hashchange', function () {
+        syncFromLocation(true);
+      });
+
+      window.addEventListener('popstate', function () {
+        syncFromLocation(true);
+      });
+
+      renderTracklist();
+
+      const initialIndex = indexFromHash();
+      if (initialIndex === -1) {
+        selectRecording(0, { historyMode: 'replace' });
+      } else {
+        selectRecording(initialIndex, { historyMode: 'replace' });
+      }
+
+      document.documentElement.classList.remove('no-js');
+    }());
+  </script>
 </body>
 </html>
